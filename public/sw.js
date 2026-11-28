@@ -76,7 +76,8 @@ self.addEventListener('push', event => {
     body: n.body ?? d.body ?? '',
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    tag: d.schedule_id ? `tntt-${d.schedule_id}` : 'tntt-reminder',
+    // A sender-given tag replaces the earlier notice of the same kind (e.g. one "N người tự check-in" per session)
+    tag: d.tag ?? (d.schedule_id ? `tntt-${d.schedule_id}` : 'tntt-reminder'),
     requireInteraction: false,
     data: { url: d.url ?? '/reminders' },
     actions: [{ action: 'open', title: 'Mở ứng dụng' }]

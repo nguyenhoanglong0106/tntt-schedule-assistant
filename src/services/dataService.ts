@@ -1,6 +1,7 @@
 import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import { makeDemoData } from '@/services/demoData'
+import { forgetCheckin, rememberCheckin, UNDO_MINUTES, undoTokenFor } from '@/services/myCheckins'
 import type { AppData, Attendance, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
 import { normalizeVi } from '@/utils/normalize'
 
@@ -10,8 +11,8 @@ const DEMO_PENDING_KEY = 'tntt-demo-pending-v1'
 
 function readDemo(): AppData {
   const raw = localStorage.getItem(DEMO_KEY)
-  // Older demo data predates attendance
-  if (raw) { const d = JSON.parse(raw); d.attendance ??= []; return d }
+  // Older demo data predates attendance / self check-in
+  if (raw) { const d = JSON.parse(raw); d.attendance ??= []; d.checkins ??= []; return d }
   const seed = makeDemoData()
   localStorage.setItem(DEMO_KEY, JSON.stringify(seed))
   return seed
@@ -45,7 +46,7 @@ export async function bootstrapProfile(fullName: string): Promise<Profile> {
 
 export async function loadAppData(): Promise<AppData> {
   if (!isSupabaseConfigured || !supabase) return readDemo()
-  const [branchesR, tasksR, membersR, classesR, schedulesR, rotationR, assigneesR, remindersR, notificationsR, taskTimesR, attendanceR] = await Promise.all([
+  const [branchesR, tasksR, membersR, classesR, schedulesR, rotationR, assigneesR, remindersR, notificationsR, taskTimesR, attendanceR, checkinsR] = await Promise.all([
     supabase.from('branches').select('id,code,name,color_hex,rotation_index').order('rotation_index'),
     supabase.from('task_types').select('id,code,name,icon').eq('active', true).order('sort_order'),
     supabase.from('members').select('id,branch_id,class_id,full_name,active').eq('active', true).order('full_name'),
@@ -57,11 +58,14 @@ export async function loadAppData(): Promise<AppData> {
     supabase.from('notifications').select('id,schedule_id,title,body,read_at,created_at').order('created_at',{ascending:false}).limit(50),
     supabase.from('task_type_branch_times').select('task_type_id,branch_id,start_time,fixed_day_of_week'),
     supabase.from('attendance').select('schedule_id,member_id,class_id,status,is_substitute'),
+    supabase.from('attendance_checkins').select('id,schedule_id,member_id,checked_in_at').order('checked_in_at'),
   ])
   for (const r of [branchesR,tasksR,membersR,classesR,schedulesR,rotationR,assigneesR,remindersR,notificationsR,taskTimesR]) if (r.error) throw r.error
   // Attendance is optional: until its migration runs the table is missing (PGRST205) and the rest of the app must still load
   if (attendanceR.error && attendanceR.error.code !== 'PGRST205') throw attendanceR.error
   if (attendanceR.error) console.warn('[loadAppData] attendance table missing – run the attendance migration')
+  // Same for self check-in until its migration runs
+  if (checkinsR.error && checkinsR.error.code !== 'PGRST205') throw checkinsR.error
   const assignees = assigneesR.data ?? []
   const reminders = remindersR.data ?? []
   return {
@@ -80,6 +84,7 @@ export async function loadAppData(): Promise<AppData> {
     notifications:(notificationsR.data??[]).map((n:any)=>({id:n.id,scheduleId:n.schedule_id,title:n.title,body:n.body,readAt:n.read_at,createdAt:n.created_at})),
     taskTypeBranchTimes:(taskTimesR.data??[]).map((x:any)=>({taskTypeId:x.task_type_id,branchId:x.branch_id,startTime:x.start_time?.slice(0,5),fixedDayOfWeek:x.fixed_day_of_week})),
     attendance:(attendanceR.data??[]).map((x:any)=>({scheduleId:x.schedule_id,memberId:x.member_id,classId:x.class_id,status:x.status,isSubstitute:x.is_substitute})),
+    checkins:(checkinsR.data??[]).map((x:any)=>({id:x.id,scheduleId:x.schedule_id,memberId:x.member_id,checkedInAt:x.checked_in_at})),
   }
 }
 
@@ -182,10 +187,13 @@ export async function updateMember(id:string,m:MemberDetails):Promise<void>{
   if(!isSupabaseConfigured||!supabase){const d=readDemo();const x=d.members.find(y=>y.id===id);if(x)Object.assign(x,m);writeDemo(d);return}
   const {error}=await supabase.from('members').update({full_name:m.fullName,class_id:m.classId}).eq('id',id);if(error)throw error
 }
-/** Replace a schedule's attendance and mark it done (cancelled schedules keep their status) */
-export async function saveAttendance(scheduleId:string,rows:Omit<Attendance,'scheduleId'>[]):Promise<void>{
+/** Replace a schedule's attendance and mark it done (cancelled schedules keep their status).
+ *  `reviewedCheckins`: the self check-ins the leader saw while marking; saving settles them, so they are removed.
+ *  Only those ids, so a check-in that arrives while this save waits offline still shows up for review. */
+export async function saveAttendance(scheduleId:string,rows:Omit<Attendance,'scheduleId'>[],reviewedCheckins:string[]=[]):Promise<void>{
   if(!isSupabaseConfigured||!supabase){
     const d=readDemo();d.attendance=[...d.attendance.filter(a=>a.scheduleId!==scheduleId),...rows.map(r=>({...r,scheduleId}))]
+    d.checkins=d.checkins.filter(c=>!reviewedCheckins.includes(c.id))
     const s=d.schedules.find(x=>x.id===scheduleId);if(s&&s.status!=='CANCELLED'){s.status='COMPLETED';s.completedAt=new Date().toISOString()}
     writeDemo(d);return
   }
@@ -193,6 +201,37 @@ export async function saveAttendance(scheduleId:string,rows:Omit<Attendance,'sch
   if(rows.length){const {error}=await supabase.from('attendance').insert(rows.map(r=>({schedule_id:scheduleId,member_id:r.memberId??null,class_id:r.classId??null,status:r.status,is_substitute:r.isSubstitute})));if(error)throw error}
   const {data:{user}}=await supabase.auth.getUser()
   const {error}=await supabase.from('schedules').update({status:'COMPLETED',completed_at:new Date().toISOString(),completed_by:user?.id??null}).eq('id',scheduleId).neq('status','CANCELLED');if(error)throw error
+  if(reviewedCheckins.length){const {error:ce}=await supabase.from('attendance_checkins').delete().in('id',reviewedCheckins);if(ce)throw ce}
+}
+/** A member checks in for a schedule today (thư ký login); the server checks the branch, the day and the time window.
+ *  This phone keeps the undo token so it can take the check-in back for a few minutes; the leader gets a push. */
+export async function selfCheckIn(scheduleId:string,memberId:string):Promise<void>{
+  // Local time, not the server's: the undo button follows this phone's clock (the server still enforces the window)
+  const at=new Date().toISOString()
+  if(!isSupabaseConfigured||!supabase){
+    const d=readDemo()
+    if(!d.checkins.some(c=>c.scheduleId===scheduleId&&c.memberId===memberId)){const id=crypto.randomUUID();d.checkins.push({id,scheduleId,memberId,checkedInAt:at});rememberCheckin(id,crypto.randomUUID(),at)}
+    writeDemo(d);return
+  }
+  const {data,error}=await supabase.rpc('self_check_in',{p_schedule:scheduleId,p_member:memberId});if(error)throw error
+  if(data?.id)rememberCheckin(data.id,data.undo_token??null,at)
+  // Best effort: a push failing (function not deployed, push not set up) must not fail the check-in
+  supabase.functions.invoke('notify-checkin',{body:{schedule_id:scheduleId}}).catch(()=>undefined)
+}
+/** Takes back a check-in this phone made, within the undo window */
+export async function undoCheckIn(id:string):Promise<void>{
+  const token=undoTokenFor(id)
+  if(!token)throw new Error(`Đã quá ${UNDO_MINUTES} phút, không hủy được nữa. Nhờ trưởng ngành xóa giúp.`)
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.checkins=d.checkins.filter(c=>c.id!==id);writeDemo(d);forgetCheckin(id);return}
+  const {error}=await supabase.rpc('undo_self_check_in',{p_checkin:id,p_token:token});if(error)throw error
+  forgetCheckin(id)
+}
+/** The leader removes a mistaken or untrue check-in without marking the session */
+export async function deleteCheckin(id:string):Promise<void>{
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.checkins=d.checkins.filter(c=>c.id!==id);writeDemo(d);return}
+  // RLS silently skips a row the caller may not delete, so ask for it back to tell the difference
+  const {data,error}=await supabase.from('attendance_checkins').delete().eq('id',id).select('id');if(error)throw error
+  if(!data?.length)throw new Error('Không xóa được lượt check-in này (có thể đã được duyệt hoặc bạn không có quyền). Hãy tải lại trang.')
 }
 export async function deactivateMember(id:string):Promise<void>{
   if(!isSupabaseConfigured||!supabase){const d=readDemo();const m=d.members.find(x=>x.id===id);if(m)m.active=false;writeDemo(d);return}

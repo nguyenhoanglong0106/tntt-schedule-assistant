@@ -159,6 +159,7 @@ npx supabase functions deploy ai-chat
 npx supabase functions deploy ai-confirm-action
 npx supabase functions deploy admin-create-user
 npx supabase functions deploy process-reminders --no-verify-jwt
+npx supabase functions deploy notify-checkin
 ```
 
 `process-reminders` dùng `CRON_SECRET` riêng nên deploy `--no-verify-jwt` để Supabase Cron có thể gọi nó mà không cần JWT người dùng.
@@ -308,6 +309,7 @@ npx supabase functions deploy ai-chat
 npx supabase functions deploy ai-confirm-action
 npx supabase functions deploy admin-create-user
 npx supabase functions deploy process-reminders --no-verify-jwt
+npx supabase functions deploy notify-checkin
 ```
 
 ---

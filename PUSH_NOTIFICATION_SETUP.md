@@ -9,6 +9,7 @@ Chạy lần lượt `supabase/migrations/202609160005_push_subscriptions.sql` v
 ```bash
 npx supabase functions deploy save-push-subscription
 npx supabase functions deploy process-reminders --no-verify-jwt
+npx supabase functions deploy notify-checkin
 ```
 
 ## Bước 3 – Set secrets vào Supabase

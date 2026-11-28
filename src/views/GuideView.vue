@@ -7,7 +7,7 @@ import { outboxIds } from '@/services/attendanceOutbox'
 import { latestUnseenMeeting, recentMeetings } from '@/services/meetingService'
 import { breakfastGlance } from '@/services/breakfastService'
 import { deadlineDay, isOpen, upcomingBreakfast } from '@/utils/breakfast'
-import { pendingAttendance, periodRange } from '@/utils/kpi'
+import { checkinWindow, hasPeople, pendingAttendance, pendingCheckins, periodRange } from '@/utils/kpi'
 import { isSecretary } from '@/utils/roles'
 import type { Role } from '@/types'
 import BranchBadge from '@/components/BranchBadge.vue'
@@ -45,6 +45,9 @@ const tips=computed(():Tip[]=>{
   const out:Tip[]=[]
   const toMark=pendingAttendance(d,p,todayISO()).length
   if(toMark)out.push({icon:'📋',text:`Có ${toMark} công việc đã diễn ra nhưng chưa điểm danh.`,action:'Điểm danh',to:'/reminders'})
+  const toReview=pendingCheckins(d,p).reduce((n,x)=>n+x.checkins.length,0)
+  if(toReview)out.push({icon:'🙋',text:`Có ${toReview} lượt thành viên tự check-in đang chờ bạn kiểm tra.`,action:'Duyệt',to:'/attendance'})
+  if(isSecretary(p)&&d.schedules.some(s=>s.branchId===p.branchId&&hasPeople(s,d)&&checkinWindow(s,d,todayISO())==='open'))out.push({icon:'🙋',text:'Ngành có công việc hôm nay đang mở check-in. Ai đã tham gia hãy tự check-in.',action:'Check-in',to:'/checkin'})
   // Older than the 30-day list, but still in this school year: only reachable through "Điểm danh bù"
   const today=todayISO();const yearStart=periodRange('schoolYear',today).from
   const sinceStart=Math.round((Date.parse(today)-Date.parse(yearStart))/86400000)
@@ -97,7 +100,7 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       'Bấm vào một lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b> cho nhanh.',
       '<b>Lịch → 🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.']},
     {icon:'✅',title:'Điểm danh & siêng năng',steps:[
-      'Điểm danh được <b>mọi ngành</b> ở <b>Nhắc việc</b> hoặc <b>Cá nhân → Điểm danh</b> (có điểm danh bù buổi cũ).',
+      'Điểm danh được <b>mọi ngành</b> ở <b>Nhắc việc</b> hoặc <b>Cá nhân → Điểm danh</b> (có điểm danh bù buổi cũ và <b>🙋 duyệt check-in</b> thành viên tự báo).',
       '<b>🏆 Bảng siêng năng</b>: xếp hạng theo tháng / năm học; <b>📊 Báo cáo tháng</b> nhắc lúc 8:00 ngày 1.',
       '<b>Thống kê phân công → 📊 Xuất Excel cả năm</b> để lưu trữ.'],
      note:'<b>Điểm:</b> ✅ Có mặt +10 · 🔄 Làm thay +12 · ⏰ Trễ +5 · 🟡 Có phép 0 · ❌ Vắng −5.'},
@@ -126,6 +129,7 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       '<b>Lịch → 🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.']},
     {icon:'✅',title:'Điểm danh',steps:[
       'Xong việc → <b>Nhắc việc → Điểm danh</b>: mặc định có mặt, chỉ đổi người trễ / vắng, thêm người làm thay → <b>Lưu</b>.',
+      'Thành viên có thể <b>tự check-in</b> qua tài khoản thư ký. <b>Cá nhân → Điểm danh</b> → mục <b>🙋 Chờ duyệt check-in</b> → <b>Duyệt</b>: người đã check-in có nhãn 🙋, sửa nếu cần rồi Lưu. Ai check-in nhầm hoặc sai sự thật thì bấm <b>🗑</b> (hoặc chọn Vắng). Bật thông báo để được báo khi có người check-in.',
       'Quên thì <b>21:00</b> app nhắc; sửa hoặc điểm danh bù ở <b>Cá nhân → Điểm danh</b>. Mất sóng vẫn lưu được.']},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Chọn <b>2–3 món</b> theo thứ tự thích nhất và nhập <b>số người ăn</b> trước <b>23:59 thứ 6</b>.',
@@ -134,7 +138,7 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       '<b>📁 Họp tháng</b>: xem tài liệu, ảnh biên bản và tóm tắt AI khi được báo.',
       '<b>🏆 Bảng siêng năng</b> và <b>📊 Thống kê phân công</b> để khen thưởng và chia việc đều.']},
     AI_SECTION]},
-  BRANCH_SECRETARY:{label:'Thư ký',summary:'👀 Chỉ xem lịch và nhận thông báo của ngành; tài khoản dùng chung cho thành viên.',sections:[
+  BRANCH_SECRETARY:{label:'Thư ký',summary:'👀 Xem lịch, nhận thông báo của ngành và tự check-in khi đã tham gia; tài khoản dùng chung cho thành viên.',sections:[
     {icon:'🚀',title:'Bắt đầu',steps:[
       'Đăng nhập trên điện thoại của mình (nhiều máy cùng lúc được).',
       '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b> để nhận nhắc lịch của ngành.'],note:IPHONE},
@@ -142,10 +146,15 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       'Tab <b>Lịch</b> (có đọc sách) và <b>Công tác</b>: mặc định ngành mình, bấm <b>Cả Đoàn</b> để xem các ngành khác.',
       '<b>Trang chủ</b>: lịch hôm nay; <b>Nhắc việc</b>: lịch sắp tới.',
       '<b>Cá nhân</b>: thành viên, bảng siêng năng, món ăn sáng Chủ nhật.']},
+    {icon:'🙋',title:'Check-in đã tham gia',steps:[
+      'Làm xong công việc hôm nay → <b>Trang chủ → Check-in</b> (hoặc <b>Cá nhân → 🙋 Check-in</b>).',
+      'Chọn công việc, tìm <b>tên mình</b> → <b>Tôi đã tham gia</b> → xác nhận. Đến làm thay thì chọn tên ở mục <b>🔄 Tôi đến làm thay</b>.',
+      'Mở <b>1 tiếng trước giờ bắt đầu</b> tới hết ngày. Trưởng ngành kiểm tra rồi mới tính điểm siêng năng.'],
+     note:'Chỉ check-in cho <b>chính mình</b>. Bấm nhầm tên thì bấm <b>↩ Hủy</b> trong 10 phút (chỉ trên máy đã check-in). Check-in không đúng sự thật sẽ bị trưởng ngành xóa.'},
     {icon:'✨',title:'Hỏi AI',steps:[
       'Bấm <b>✨ AI</b> → chọn gợi ý như <i>“Hôm nay có gì?”</i>, <i>“Ai đọc sách?”</i> hoặc nhờ soạn tin gửi nhóm.']},
     {icon:'🙏',title:'Lưu ý',steps:[
-      'Tài khoản <b>chỉ xem</b>: không sửa lịch, không điểm danh, không chọn món.',
+      'Tài khoản <b>chỉ xem</b>: không sửa lịch, không điểm danh hộ, không chọn món. Chỉ <b>check-in cho chính mình</b>.',
       'Cần thay đổi gì thì nhờ <b>trưởng ngành</b>.']}]},
 }
 // Own role first; Ban điều hành can open every guide, a leader also the thư ký one (to explain it to members)
@@ -161,7 +170,7 @@ watch(()=>state.profile?.role,r=>{if(r)guideRole.value=r},{immediate:true})
 <template v-if="logins">
 <h2>👀 Tài khoản thư ký ngành</h2>
 <details class="surface accts" :open="!isSuper"><summary><span>{{isSuper?`Tài khoản thư ký các ngành (${logins.length})`:'Gửi cho thành viên trong ngành'}}</span><b>›</b></summary>
-  <p class="acct-intro">Thành viên đăng nhập tài khoản này để <b>xem lịch</b> công tác, đọc sách của ngành và <b>nhận thông báo nhắc việc</b>. Tài khoản chỉ xem, không sửa được gì.</p>
+  <p class="acct-intro">Thành viên đăng nhập tài khoản này để <b>xem lịch</b> công tác, đọc sách của ngành, <b>nhận thông báo nhắc việc</b> và <b>tự check-in</b> khi đã tham gia (bạn duyệt lại ở Điểm danh). Tài khoản không sửa được lịch.</p>
   <div v-for="l in logins" :key="loginKey(l)" class="acct">
     <BranchBadge small :branch="branchOf(l.branchId)"/>
     <div class="cred"><span>Tên đăng nhập</span><b>{{l.username}}</b></div>

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useApp } from '@/composables/useApp'
 import { saveAttendanceOrQueue } from '@/services/attendanceOutbox'
 import type { AppData, Attendance, AttendanceStatus, Schedule } from '@/types'
-import { groupMembersOf, isGroupTask, POINTS, STATUS_META, SUBSTITUTE_POINTS, timeOf } from '@/utils/kpi'
+import { groupMembersOf, isGroupTask, POINTS, STATUS_META, SUBSTITUTE_POINTS, timeOf, vnTime } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
 const props=defineProps<{schedule:Schedule;data:AppData}>()
 const emit=defineEmits<{close:[];saved:[]}>()
@@ -11,6 +11,9 @@ const STATUSES:AttendanceStatus[]=['PRESENT','LATE','EXCUSED','ABSENT']
 const existing=props.data.attendance.filter(a=>a.scheduleId===props.schedule.id)
 const wasMarked=existing.length>0
 const own=(match:(e:Attendance)=>boolean)=>existing.find(e=>!e.isSubstitute&&match(e))
+// Self check-ins waiting for review (thư ký login): shown with 🙋 and settled (removed) by this save
+const checks=(props.data.checkins??[]).filter(c=>c.scheduleId===props.schedule.id)
+const checkedAt=(memberId:string|null)=>{const c=memberId?checks.find(x=>x.memberId===memberId):undefined;return c?vnTime(c.checkedInAt):null}
 type Row={key:string;label:string;memberId:string|null;classId:string|null;group:string;isClass:boolean;status:AttendanceStatus}
 // Everyone starts as "Có mặt" so usually only the absent ones need a tap.
 // Named people first, then each person of an assigned class / the whole branch, marked one by one.
@@ -45,6 +48,11 @@ const groups=computed(()=>{
 })
 const pointsNote=`Điểm: Có mặt +${POINTS.PRESENT} · Trễ +${POINTS.LATE} · Có phép ${POINTS.EXCUSED} · Vắng ${POINTS.ABSENT} · Làm thay +${SUBSTITUTE_POINTS.PRESENT}.`
 const subs=ref(existing.filter(e=>e.isSubstitute&&e.memberId).map(e=>({memberId:e.memberId!,status:(e.status==='LATE'?'LATE':'PRESENT') as 'PRESENT'|'LATE'})))
+// Checked in but not on the list: they came in someone's place. Pre-added; ✕ removes a wrong one.
+for(const c of checks)if(!list.some(r=>r.memberId===c.memberId)&&!subs.value.some(s=>s.memberId===c.memberId))subs.value.push({memberId:c.memberId,status:'PRESENT'})
+const checkedRows=list.filter(r=>checkedAt(r.memberId)).length
+/** Trust the check-ins: everyone on the list who did not check in becomes absent */
+function onlyCheckedIn(){rows.value.forEach(r=>{if(!r.isClass)r.status=checkedAt(r.memberId)?'PRESENT':'ABSENT'})}
 const pick=ref('')
 const branch=computed(()=>props.data.branches.find(b=>b.id===props.schedule.branchId))
 const nameOf=(id:string)=>props.data.members.find(m=>m.id===id)?.fullName??'Chưa rõ'
@@ -60,7 +68,7 @@ async function save(){
     const result=await saveAttendanceOrQueue(props.schedule.id,[
       ...rows.value.map(r=>({memberId:r.memberId,classId:r.classId,status:r.status,isSubstitute:false})),
       ...subs.value.map(s=>({memberId:s.memberId,classId:null,status:s.status as AttendanceStatus,isSubstitute:true})),
-    ])
+    ],checks.map(c=>c.id))
     // No signal: it is kept on the phone and sent later; show it as marked right away
     if(result==='queued')useApp().applyPending()
     emit('saved')
@@ -73,13 +81,14 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 <div class="head"><div><strong>📋 Điểm danh</strong><div class="sub">{{schedule.taskIcon}} {{schedule.taskName}} · {{dateLabel}} {{timeOf(schedule,data)??''}} · <span :style="{color:branch?.colorHex}">{{branch?.name}}</span></div></div><button class="x" @click="emit('close')">✕</button></div>
 <div class="body">
 <p class="note">ℹ️ <template v-if="isGroup">Việc giao <b>{{scope}}</b>: điểm danh <b>từng người</b>, mỗi người được tính điểm siêng năng riêng. </template>Mọi người mặc định <b>Có mặt</b>, chỉ cần bấm người vắng hoặc trễ. {{pointsNote}}</p>
+<div v-if="checks.length" class="checkin-note"><p>🙋 <b>{{checks.length}}</b> người đã tự check-in<template v-if="rows.length"> ({{checkedRows}}/{{rows.length}} người trong danh sách)</template>. Hãy kiểm tra lại: ai check-in nhầm hoặc không đúng sự thật thì chọn <b>Vắng</b>, với người làm thay thì bấm <b>✕</b>. Lưu xong, các lượt check-in được xóa và điểm được tính theo điểm danh của bạn.</p><button v-if="checkedRows&&checkedRows<rows.length" @click="onlyCheckedIn">Chỉ người đã check-in có mặt</button></div>
 <div class="tools"><span>{{rows.length}} người cần điểm danh</span><button @click="allPresent()">✅ Tất cả có mặt</button></div>
 <input v-if="rows.length>10" v-model="q" class="search" type="search" placeholder="🔍 Tìm tên…"/>
 <div class="list">
   <template v-for="g in groups" :key="g.name">
     <div v-if="g.name" class="group"><span>👥 {{g.name}} <small>({{g.rows.length}})</small></span><button @click="allPresent(g.rows)">Cả nhóm có mặt</button></div>
     <div v-for="r in g.rows" :key="r.key" class="person">
-      <div class="name">{{r.isClass?'👥 ':''}}{{r.label}}<small v-if="r.isClass"> (cả lớp)</small></div>
+      <div class="name">{{r.isClass?'👥 ':''}}{{r.label}}<small v-if="r.isClass"> (cả lớp)</small><span v-if="checkedAt(r.memberId)" class="ci">🙋 Tự check-in {{checkedAt(r.memberId)}}</span></div>
       <div class="seg"><button v-for="st in STATUSES" :key="st" :class="{on:r.status===st}" :style="{'--c':STATUS_META[st].color}" @click="r.status=st">{{STATUS_META[st].icon}}<span>{{STATUS_META[st].short}}</span></button></div>
     </div>
   </template>
@@ -87,7 +96,7 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 </div>
 <div class="subs">
   <div class="subs-title">🔄 Người làm thay <small>(+{{SUBSTITUTE_POINTS.PRESENT}} điểm mỗi lần)</small></div>
-  <div v-for="(s,i) in subs" :key="s.memberId" class="sub-row"><span>{{nameOf(s.memberId)}}</span><div class="seg small"><button :class="{on:s.status==='PRESENT'}" :style="{'--c':STATUS_META.PRESENT.color}" @click="s.status='PRESENT'">✅ Có mặt</button><button :class="{on:s.status==='LATE'}" :style="{'--c':STATUS_META.LATE.color}" @click="s.status='LATE'">⏰ Trễ</button></div><button class="rm" @click="subs.splice(i,1)">✕</button></div>
+  <div v-for="(s,i) in subs" :key="s.memberId" class="sub-row"><span>{{nameOf(s.memberId)}}<span v-if="checkedAt(s.memberId)" class="ci">🙋 Tự check-in {{checkedAt(s.memberId)}}</span></span><div class="seg small"><button :class="{on:s.status==='PRESENT'}" :style="{'--c':STATUS_META.PRESENT.color}" @click="s.status='PRESENT'">✅ Có mặt</button><button :class="{on:s.status==='LATE'}" :style="{'--c':STATUS_META.LATE.color}" @click="s.status='LATE'">⏰ Trễ</button></div><button class="rm" @click="subs.splice(i,1)">✕</button></div>
   <div class="add-sub"><select v-model="pick"><option value="">{{absentCount?'Chọn người đến làm thay…':'Chọn người làm thay (nếu có)…'}}</option><option v-for="m in candidates" :key="m.id" :value="m.id">{{m.fullName}}</option></select><button :disabled="!pick" @click="addSub">＋ Thêm</button></div>
 </div>
 </div>
@@ -112,4 +121,6 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 .note{margin:0;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;border-radius:12px;padding:8px 10px;font-size:.76rem;line-height:1.45;font-weight:600}.search{width:100%;min-width:0;border:1px solid #dbe3ee;border-radius:12px;padding:9px 11px;font-size:16px;background:#fff}
 .group{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-weight:900;font-size:.86rem;color:#334155}.group small{color:#64748b;font-weight:700}.group button{flex:none;border:1px solid #bbf7d0;background:#f0fdf4;color:#15803d;border-radius:999px;padding:4px 9px;font-weight:800;font-size:.72rem}.empty{margin:0;color:#64748b;font-size:.82rem;text-align:center}
 .err{margin:0;color:#b91c1c;font-weight:700;font-size:.82rem}
+.ci{display:inline-block;margin-left:6px;background:#f5f3ff;border:1px solid #ddd6fe;color:#6d28d9;border-radius:999px;padding:1px 7px;font-size:.7rem;font-weight:800;white-space:nowrap;vertical-align:middle}
+.checkin-note{background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:8px 10px;display:grid;gap:7px}.checkin-note p{margin:0;color:#4c1d95;font-size:.76rem;line-height:1.45;font-weight:600}.checkin-note button{justify-self:start;border:1px solid #c4b5fd;background:#fff;color:#6d28d9;border-radius:999px;padding:6px 10px;font-weight:800;font-size:.76rem}
 </style>

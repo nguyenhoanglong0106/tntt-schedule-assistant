@@ -32,7 +32,9 @@ export interface AppNotification { id:string; scheduleId?:string|null; title:str
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'EXCUSED' | 'ABSENT'
 // One per assigned member/class of a schedule, plus substitutes (members who came in someone's place)
 export interface Attendance { scheduleId: string; memberId?: string | null; classId?: string | null; status: AttendanceStatus; isSubstitute: boolean }
-export interface AppData { branches: Branch[]; taskTypes: TaskType[]; members: Member[]; classes: ClassGroup[]; schedules: Schedule[]; rotation: ReadingRotationConfig; notifications: AppNotification[]; taskTypeBranchTimes: TaskTypeBranchTime[]; attendance: Attendance[] }
+/** A member saying "I took part" (through the thư ký login), waiting for the branch leader to confirm or remove it; earns no points yet */
+export interface Checkin { id: string; scheduleId: string; memberId: string; checkedInAt: string }
+export interface AppData { branches: Branch[]; taskTypes: TaskType[]; members: Member[]; classes: ClassGroup[]; schedules: Schedule[]; rotation: ReadingRotationConfig; notifications: AppNotification[]; taskTypeBranchTimes: TaskTypeBranchTime[]; attendance: Attendance[]; checkins: Checkin[] }
 export interface PendingAction {
   id: string
   intent: string

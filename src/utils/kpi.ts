@@ -1,4 +1,4 @@
-import type { AppData, AttendanceStatus, Member, Profile, Schedule } from '@/types'
+import type { AppData, AttendanceStatus, Checkin, Member, Profile, Schedule } from '@/types'
 import { addDays } from './date'
 import { canEditBranch } from './roles'
 
@@ -56,6 +56,49 @@ export function pendingAttendance(data: AppData, profile: Profile, today: string
   return data.schedules
     .filter(s => s.date >= from && s.date <= today && s.status !== 'CANCELLED' && hasPeople(s, data) && !marked.has(s.id) && canMark(s, profile) && hasStarted(s, data))
     .sort((a, b) => b.date.localeCompare(a.date) || (timeOf(b, data) ?? '').localeCompare(timeOf(a, data) ?? ''))
+}
+
+// ── Self check-in (thư ký login) ──────────────────────────────────────────────────────────────
+// Same rules as self_check_in() on the server: the day of the schedule, from an hour before its start
+export const CHECKIN_OPENS_BEFORE_MIN = 60
+export function checkinOpensAt(s: Schedule, data: AppData): Date {
+  const t = timeOf(s, data) ?? '00:00'
+  return new Date(new Date(`${s.date}T${t.slice(0, 5)}:00+07:00`).getTime() - CHECKIN_OPENS_BEFORE_MIN * 60_000)
+}
+export type CheckinWindow = 'open' | 'notYet' | 'closed'
+export function checkinWindow(s: Schedule, data: AppData, today: string, now = new Date()): CheckinWindow {
+  if (s.status === 'CANCELLED' || s.date !== today) return 'closed'
+  return now.getTime() >= checkinOpensAt(s, data).getTime() ? 'open' : 'notYet'
+}
+/** HH:MM in VN time */
+export const vnTime = (d: Date | string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(d))
+
+/** Who the schedule is for, one entry per person: named members, then everyone in an assigned class / the whole branch */
+export function expectedPeople(s: Schedule, data: AppData): { member: Member; group: string }[] {
+  const out: { member: Member; group: string }[] = []; const seen = new Set<string>()
+  for (const a of s.assignees) {
+    const m = a.type === 'MEMBER' && a.memberId ? data.members.find(x => x.id === a.memberId && x.active) : undefined
+    if (m && !seen.has(m.id)) { seen.add(m.id); out.push({ member: m, group: '' }) }
+  }
+  for (const g of groupMembersOf(s, data)) if (!seen.has(g.member.id)) { seen.add(g.member.id); out.push(g) }
+  return out
+}
+
+/** 'confirmed' once the leader marked the person present / late (or as a substitute); 'pending' while a check-in waits */
+export function checkinStatus(s: Schedule, data: AppData, memberId: string): 'confirmed' | 'pending' | 'none' {
+  if (data.attendance.some(a => a.scheduleId === s.id && a.memberId === memberId && (a.status === 'PRESENT' || a.status === 'LATE'))) return 'confirmed'
+  return (data.checkins ?? []).some(c => c.scheduleId === s.id && c.memberId === memberId) ? 'pending' : 'none'
+}
+
+/** Schedules the user can mark that have self check-ins waiting for review, newest first */
+export function pendingCheckins(data: AppData, profile: Profile) {
+  const out: { schedule: Schedule; checkins: Checkin[] }[] = []
+  for (const s of data.schedules) {
+    if (!canMark(s, profile)) continue
+    const checkins = (data.checkins ?? []).filter(c => c.scheduleId === s.id)
+    if (checkins.length) out.push({ schedule: s, checkins })
+  }
+  return out.sort((a, b) => b.schedule.date.localeCompare(a.schedule.date) || (timeOf(b.schedule, data) ?? '').localeCompare(timeOf(a.schedule, data) ?? ''))
 }
 
 export type Session = { schedule: Schedule; status: AttendanceStatus | null; isSubstitute: boolean; points: number }

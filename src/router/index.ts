@@ -16,6 +16,7 @@ const router=createRouter({history:createWebHistory(),routes:[
  {path:'/activity-log',component:()=>import('@/views/ActivityLogView.vue')},
  {path:'/stats',component:()=>import('@/views/StatsView.vue')},
  {path:'/attendance',component:()=>import('@/views/AttendanceView.vue')},
+ {path:'/checkin',component:()=>import('@/views/CheckinView.vue')},
  {path:'/kpi',component:()=>import('@/views/KpiView.vue')},
  {path:'/guide',component:()=>import('@/views/GuideView.vue')},
  {path:'/meetings',component:()=>import('@/views/MeetingsView.vue')},

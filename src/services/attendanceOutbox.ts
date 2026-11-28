@@ -5,7 +5,8 @@ import type { AppData, Attendance } from '@/types'
 // Attendance saved without signal (church basements…) waits here and is sent once the phone is back online.
 // One entry per schedule: re-marking the same schedule offline just replaces the waiting rows.
 type Rows = Omit<Attendance, 'scheduleId'>[]
-type Outbox = Record<string, { rows: Rows; queuedAt: string }>
+// checkins: the self check-ins the leader reviewed in that save; removed once it is sent
+type Outbox = Record<string, { rows: Rows; queuedAt: string; checkins?: string[] }>
 const KEY = 'tntt-attendance-outbox-v1'
 const SAVE_TIMEOUT = 15_000
 
@@ -34,29 +35,35 @@ function withTimeout<T>(p: Promise<T>): Promise<T> {
 }
 
 /** Sends now when possible; returns 'queued' when there is no signal so the caller can tell the user */
-export async function saveAttendanceOrQueue(scheduleId: string, rows: Rows): Promise<'sent' | 'queued'> {
-  if (!navigator.onLine) { queue(scheduleId, rows); return 'queued' }
+export async function saveAttendanceOrQueue(scheduleId: string, rows: Rows, checkins: string[] = []): Promise<'sent' | 'queued'> {
+  if (!navigator.onLine) { queue(scheduleId, rows, checkins); return 'queued' }
+  // A save still waiting for this schedule is superseded below; the check-ins it settled must still go
+  const waiting = read()[scheduleId]?.checkins ?? []
   try {
-    await withTimeout(saveAttendance(scheduleId, rows))
+    await withTimeout(saveAttendance(scheduleId, rows, [...new Set([...waiting, ...checkins])]))
   } catch (e) {
     if (!isNetworkError(e)) throw e
-    queue(scheduleId, rows); return 'queued'
+    queue(scheduleId, rows, checkins); return 'queued'
   }
   // A newer save supersedes anything still waiting for this schedule
   const o = read(); if (o[scheduleId]) { delete o[scheduleId]; write(o) }
   return 'sent'
 }
 
-function queue(scheduleId: string, rows: Rows) {
-  const o = read(); o[scheduleId] = { rows, queuedAt: new Date().toISOString() }; write(o)
+function queue(scheduleId: string, rows: Rows, checkins: string[]) {
+  // Re-marking while still offline: the check-ins settled by the earlier save are hidden by now, so keep them too
+  const o = read(); const settled = [...new Set([...(o[scheduleId]?.checkins ?? []), ...checkins])]
+  o[scheduleId] = { rows, queuedAt: new Date().toISOString(), checkins: settled }; write(o)
 }
 
 /** Shows waiting saves as already marked, so the lists and KPI match what the user entered */
 export function applyOutbox(data: AppData): AppData {
   const o = read(); const ids = Object.keys(o)
   if (!ids.length) return data
+  const settled = new Set(ids.flatMap(id => o[id].checkins ?? []))
   return {
     ...data,
+    checkins: (data.checkins ?? []).filter(c => !settled.has(c.id)),
     attendance: [...data.attendance.filter(a => !o[a.scheduleId]), ...ids.flatMap(id => o[id].rows.map(r => ({ ...r, scheduleId: id })))],
     schedules: data.schedules.map(s => o[s.id] && s.status !== 'CANCELLED' ? { ...s, status: 'COMPLETED' as const } : s),
   }
@@ -71,7 +78,7 @@ export function flushOutbox(): Promise<number> {
       for (const [id, entry] of Object.entries(read())) {
         if (!navigator.onLine) break
         let ok = true
-        try { await withTimeout(saveAttendance(id, entry.rows)) } catch (e: any) {
+        try { await withTimeout(saveAttendance(id, entry.rows, entry.checkins ?? [])) } catch (e: any) {
           if (isNetworkError(e)) break
           // The server refused it (schedule deleted, no permission…): retrying forever would not help
           ok = false

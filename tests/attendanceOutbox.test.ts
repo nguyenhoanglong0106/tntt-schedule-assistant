@@ -43,7 +43,7 @@ describe('offline attendance', () => {
     await saveAttendanceOrQueue('s1', rows); await saveAttendanceOrQueue('s2', rows)
     nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
     expect(await flushOutbox()).toBe(2)
-    expect(saveAttendance).toHaveBeenCalledWith('s1', rows)
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, [])
     expect(outboxIds.value).toEqual([])
   })
 
@@ -63,5 +63,26 @@ describe('offline attendance', () => {
     expect(await flushOutbox()).toBe(0)
     expect(outboxIds.value).toEqual([])
     expect(outboxError.value).toContain('schedule not found')
+  })
+
+  it('hides the reviewed check-ins while waiting and settles them when sent', async () => {
+    nav.onLine = false
+    await saveAttendanceOrQueue('s1', rows, ['c1'])
+    const withCheckins = { ...data, checkins: [{ id: 'c1', scheduleId: 's1', memberId: 'm1', checkedInAt: '' }, { id: 'c2', scheduleId: 's1', memberId: 'm2', checkedInAt: '' }] }
+    // c2 arrived after the leader marked, so it still needs review
+    expect(applyOutbox(withCheckins).checkins.map((c: any) => c.id)).toEqual(['c2'])
+    nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
+    await flushOutbox()
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, ['c1'])
+  })
+
+  it('keeps check-ins settled by an earlier waiting save when re-marked', async () => {
+    nav.onLine = false
+    await saveAttendanceOrQueue('s1', rows, ['c1'])
+    await saveAttendanceOrQueue('s1', rows, ['c2'])
+    nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
+    await saveAttendanceOrQueue('s1', rows, ['c3'])
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, ['c1', 'c2', 'c3'])
+    expect(outboxIds.value).toEqual([])
   })
 })

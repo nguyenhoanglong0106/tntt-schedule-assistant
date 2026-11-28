@@ -49,7 +49,7 @@ export async function drawHeader(ctx: CanvasRenderingContext2D, { title, subtitl
   ctx.fillStyle = 'rgba(255,255,255,.07)'
   for (const [x, y, r] of [[W - 90, 40, 150], [W - 250, 210, 80], [W - 30, 230, 60]]) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill() }
 
-  const logo = await loadImage('/icon-512.png')
+  const logo = await loadImage('/doan-logo-512.png')
   const LOGO = 168, lx = PAD, ly = 40
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 18; ctx.fillStyle = '#fff'
   ctx.beginPath(); ctx.arc(lx + LOGO / 2, ly + LOGO / 2, LOGO / 2 + 6, 0, Math.PI * 2); ctx.fill(); ctx.restore()

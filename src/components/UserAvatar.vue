@@ -13,7 +13,7 @@ const title=computed(()=>`${ROLE_LABEL[props.role]}${props.branch?` · ${props.b
 const showBadge=computed(()=>kind.value!=='super'&&props.size>=32)
 </script>
 <template><span class="ua" :class="kind" :style="{'--c':color,'--t':textOn(color),'--s':`${size}px`}" :title="title" role="img" :aria-label="title">
-  <img v-if="kind==='super'" src="/icon-192.png" alt="">
+  <img v-if="kind==='super'" src="/doan-logo-192.png" alt="">
   <b v-else>{{branchInitials(branch?.name)}}</b>
   <i v-if="showBadge" class="badge" aria-hidden="true">
     <svg v-if="kind==='leader'" viewBox="0 0 24 24"><path d="M8.5 2.5h7l-2 8 8-2v7l-8-2 2 8h-7l2-8-8 2v-7l8 2z"/></svg>

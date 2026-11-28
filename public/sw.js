@@ -1,4 +1,4 @@
-const CACHE = 'tntt-shell-v5'
+const CACHE = 'tntt-shell-v6'
 const SHELL = ['/', '/manifest.webmanifest']
 const MAX_ENTRIES = 120
 
@@ -74,8 +74,8 @@ self.addEventListener('push', event => {
   const title = n.title ?? d.title ?? 'Nhắc việc TNTT'
   const options = {
     body: n.body ?? d.body ?? '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/app-icon-192.png',
+    badge: '/app-icon-192.png',
     // A sender-given tag replaces the earlier notice of the same kind (e.g. one "N người tự check-in" per session)
     tag: d.tag ?? (d.schedule_id ? `tntt-${d.schedule_id}` : 'tntt-reminder'),
     requireInteraction: false,

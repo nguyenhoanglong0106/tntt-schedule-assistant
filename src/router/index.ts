@@ -20,6 +20,7 @@ const router=createRouter({history:createWebHistory(),routes:[
  {path:'/kpi',component:()=>import('@/views/KpiView.vue')},
  {path:'/guide',component:()=>import('@/views/GuideView.vue')},
  {path:'/meetings',component:()=>import('@/views/MeetingsView.vue')},
+ {path:'/events',component:()=>import('@/views/EventsView.vue')},
  {path:'/breakfast',component:()=>import('@/views/BreakfastView.vue')},
  {path:'/login',component:()=>import('@/views/LoginView.vue'),meta:{hideNav:true}},
 ]})

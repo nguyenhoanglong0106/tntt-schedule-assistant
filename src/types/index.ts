@@ -53,6 +53,11 @@ export interface Meeting {
   /** Ban điều hành only: every branch leader and when they opened it (null = not yet) */
   viewers: MeetingViewer[] | null
 }
+/** Họp or công tác that Ban điều hành marks attendance for, branch by branch */
+export type EventKind = 'MEETING' | 'WORK'
+export interface OrgEvent { id: string; kind: EventKind; title: string; date: string; notes: string | null; createdAt: string }
+/** One member's attendance at an event; branchId is their branch on that day */
+export interface EventMark { eventId: string; memberId: string; memberName: string; branchId: string; status: AttendanceStatus }
 export interface BreakfastItem { id: string; name: string; note: string | null; active: boolean; sortOrder: number }
 export type BreakfastWeekStatus = 'OPEN' | 'SKIPPED' | 'ORDERED'
 export interface BreakfastWeek { weekDate: string; status: BreakfastWeekStatus; finalItemIds: string[]; note: string | null; orderedAt: string | null; notifiedAt: string | null }

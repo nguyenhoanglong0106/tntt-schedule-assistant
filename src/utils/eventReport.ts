@@ -1,4 +1,5 @@
 import type { AttendanceStatus, Branch, EventKind, EventMark, OrgEvent } from '@/types'
+import { addDays } from './date'
 import { STATUS_META } from './kpi'
 
 export const EVENT_KIND: Record<EventKind, { label: string; icon: string; color: string }> = {
@@ -53,6 +54,30 @@ export function byPerson(events: OrgEvent[], marks: EventMark[], branches: Branc
     .sort((a, b) => (order.get(a.branchId) ?? 99) - (order.get(b.branchId) ?? 99) || (rate(b.tally) ?? 0) - (rate(a.tally) ?? 0) || b.tally.total - a.tally.total || a.name.localeCompare(b.name, 'vi'))
 }
 
+/** Longest stretch one "Nhiều ngày" create may span, so a mistyped year can't create hundreds of events */
+export const MAX_EVENT_DAYS = 31
+/** Every date from `from` to `to` inclusive (YYYY-MM-DD); empty when the range is backwards or longer than MAX_EVENT_DAYS */
+export function datesBetween(from: string, to: string): string[] {
+  if (!from || !to || to < from) return []
+  const out: string[] = []
+  for (let d = from; d <= to; d = addDays(d, 1)) { out.push(d); if (out.length > MAX_EVENT_DAYS) return [] }
+  return out
+}
+
+/** Longest span a weekly repeat may cover (about six months) */
+export const MAX_WEEKLY_DAYS = 186
+/** Dates from `from` to `to` that fall on one of `weekdays` (0 = Chủ nhật … 6 = Thứ bảy); empty when backwards, too long or no weekday picked */
+export function weeklyDates(from: string, to: string, weekdays: number[]): string[] {
+  if (!from || !to || to < from || !weekdays.length) return []
+  const out: string[] = []
+  let span = 0
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (++span > MAX_WEEKLY_DAYS) return []
+    if (weekdays.includes(new Date(`${d}T12:00:00Z`).getUTCDay())) out.push(d)
+  }
+  return out
+}
+
 // ── Nghỉ công tác nhiều ─────────────────────────────────────────────────────
 /** Missing this many công tác in one calendar month raises a warning */
 export const ABSENCE_LIMIT = 3
@@ -89,7 +114,6 @@ export function monthMisses(event: OrgEvent, memberId: string, status: Attendanc
 }
 
 // ── Excel ──────────────────────────────────────────────────────────────────
-const ORG = 'Đoàn TNTT Đaminh Savio – Giáo xứ Bắc Thần'
 const WEEKDAY = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy']
 const HEAD = { fontWeight: 'bold', backgroundColor: '#1D4ED8', textColor: '#FFFFFF', align: 'center', alignVertical: 'center', height: 24, borderColor: '#CBD5E1', borderStyle: 'thin', wrap: true } as const
 const CELL = { borderColor: '#E2E8F0', borderStyle: 'thin', alignVertical: 'top' } as const
@@ -103,77 +127,76 @@ const rateCell = (t: Tally, extra = {}) => { const r = rate(t); return r === nul
 /** "8/10": came out of marked */
 const ratio = (t: Tally) => (t.total ? `${t.PRESENT + t.LATE}/${t.total}` : '—')
 
-export async function exportEventsExcel(allEvents: OrgEvent[], allMarks: EventMark[], branches: Branch[], from: string, to: string, label: string) {
+/** Attendance report for one kind: meetings (from Họp tháng & tài liệu) or công tác (from Điểm danh công tác) */
+export async function exportEventsExcel(allEvents: OrgEvent[], allMarks: EventMark[], branches: Branch[], from: string, to: string, label: string, kind: EventKind) {
   const { default: writeXlsxFile } = await import('write-excel-file/browser')
-  const events = inRange(allEvents, from, to).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
+  const events = inRange(allEvents.filter(e => e.kind === kind), from, to).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
   const ids = new Set(events.map(e => e.id))
   const marks = allMarks.filter(m => ids.has(m.eventId))
+  const word = kind === 'MEETING' ? 'HỌP' : 'CÔNG TÁC'
   const period = `${label} (${dmy(from)} – ${dmy(to)})`
   const branchName = (id: string) => branches.find(b => b.id === id)?.name ?? ''
   const order = new Map(branches.map((b, i) => [b.id, i]))
-  const kind = (e: OrgEvent) => `${EVENT_KIND[e.kind].icon} ${EVENT_KIND[e.kind].label}`
 
-  // Sheet 1: one row per event, with how many came in each branch
-  const sheet1 = [
-    title(`DANH SÁCH BUỔI HỌP & CÔNG TÁC – ${period}`, 6 + branches.length + 2),
-    head(['STT', 'Ngày', 'Thứ', 'Loại', 'Tên buổi', ...branches.map(b => `${b.name}\n(có mặt/tổng)`), 'Tổng', 'Tỉ lệ', 'Ghi chú']),
+  // Every event, with how many came in each branch
+  const sheetEvents = [
+    title(`DANH SÁCH BUỔI ${word} – ${period}`, 7 + branches.length),
+    head(['STT', 'Ngày', 'Thứ', 'Tên buổi', ...branches.map(b => `${b.name}\n(có mặt/tổng)`), 'Tổng', 'Tỉ lệ', 'Ghi chú']),
     ...events.map((e, i) => {
       const own = marks.filter(m => m.eventId === e.id), all = tally(own)
       return [
         { ...NUM, value: i + 1 }, dateCell(e.date), { value: WEEKDAY[new Date(`${e.date}T12:00:00Z`).getUTCDay()], ...CELL },
-        { value: kind(e), ...CELL }, { value: e.title, ...CELL, ...BOLD, wrap: true },
+        { value: e.title, ...CELL, ...BOLD, wrap: true },
         ...branches.map(b => ({ value: ratio(tally(own.filter(m => m.branchId === b.id))), ...CELL, align: 'center' as const })),
         { value: all.total ? ratio(all) : 'Chưa điểm danh', ...CELL, align: 'center' as const, ...BOLD }, rateCell(all), { value: e.notes ?? '', ...CELL, wrap: true },
       ]
     }),
   ]
 
-  // Sheet 2: every mark
+  // Every mark
   const evById = new Map(events.map(e => [e.id, e]))
   const detail = marks
     .map(m => ({ m, e: evById.get(m.eventId)! }))
     .sort((x, y) => x.e.date.localeCompare(y.e.date) || x.e.createdAt.localeCompare(y.e.createdAt) || (order.get(x.m.branchId) ?? 99) - (order.get(y.m.branchId) ?? 99) || x.m.memberName.localeCompare(y.m.memberName, 'vi'))
-  const sheet2 = [
-    title(`CHI TIẾT ĐIỂM DANH – ${period}`, 7),
-    head(['STT', 'Ngày', 'Loại', 'Tên buổi', 'Ngành', 'Họ tên', 'Điểm danh']),
+  const sheetDetail = [
+    title(`CHI TIẾT ĐIỂM DANH ${word} – ${period}`, 6),
+    head(['STT', 'Ngày', 'Tên buổi', 'Ngành', 'Họ tên', 'Điểm danh']),
     ...detail.map(({ m, e }, i) => [
-      { ...NUM, value: i + 1 }, dateCell(e.date), { value: kind(e), ...CELL }, { value: e.title, ...CELL },
+      { ...NUM, value: i + 1 }, dateCell(e.date), { value: e.title, ...CELL },
       { value: branchName(m.branchId), ...CELL }, { value: m.memberName, ...CELL },
       { value: `${STATUS_META[m.status].icon} ${STATUS_META[m.status].label}`, ...CELL, textColor: STATUS_META[m.status].color.toUpperCase() },
     ]),
   ]
 
-  // Sheet 3: per branch, plus the whole Đoàn
-  const branchRows = byBranch(events, marks, branches)
-  const whole = { events: new Set(marks.map(m => m.eventId)).size, tally: tally(marks), meeting: tally(marks.filter(m => evById.get(m.eventId)!.kind === 'MEETING')), work: tally(marks.filter(m => evById.get(m.eventId)!.kind === 'WORK')) }
-  const branchLine = (name: string, r: Omit<BranchRow, 'branch'>, extra = {}) => [
+  // Per branch, plus the whole Đoàn
+  const branchLine = (name: string, r: { events: number; tally: Tally }, extra = {}) => [
     { value: name, ...CELL, ...BOLD, ...extra }, { ...NUM, value: r.events, ...extra }, { ...NUM, value: r.tally.total, ...extra },
     { ...NUM, value: r.tally.PRESENT, ...extra }, { ...NUM, value: r.tally.LATE, ...extra }, { ...NUM, value: r.tally.EXCUSED, ...extra }, { ...NUM, value: r.tally.ABSENT, ...extra },
-    rateCell(r.tally, { ...BOLD, textColor: '#1D4ED8', ...extra }), rateCell(r.meeting, extra), rateCell(r.work, extra),
+    rateCell(r.tally, { ...BOLD, textColor: '#1D4ED8', ...extra }),
   ]
-  const sheet3 = [
-    title(`TỔNG HỢP THEO NGÀNH – ${period}`, 10),
-    head(['Ngành', 'Số buổi', 'Lượt điểm danh', 'Có mặt', 'Đi trễ', 'Có phép', 'Vắng', 'Tỉ lệ tham dự', 'Tỉ lệ đi họp', 'Tỉ lệ đi công tác']),
-    ...branchRows.map(r => branchLine(r.branch.name, r)),
-    branchLine('Toàn Đoàn', whole, { backgroundColor: '#EFF6FF' }),
-    [{ value: `Tỉ lệ tham dự = (Có mặt + Đi trễ) / Lượt điểm danh. Tổng số buổi trong kỳ: ${events.length} (${events.filter(e => e.kind === 'MEETING').length} buổi họp, ${events.filter(e => e.kind === 'WORK').length} buổi công tác).`, columnSpan: 10, textColor: '#64748B', fontSize: 10 }],
+  const sheetBranch = [
+    title(`TỔNG HỢP ${word} THEO NGÀNH – ${period}`, 8),
+    head(['Ngành', 'Số buổi', 'Lượt điểm danh', 'Có mặt', 'Đi trễ', 'Có phép', 'Vắng', 'Tỉ lệ tham dự']),
+    ...byBranch(events, marks, branches).map(r => branchLine(r.branch.name, r)),
+    branchLine('Toàn Đoàn', { events: new Set(marks.map(m => m.eventId)).size, tally: tally(marks) }, { backgroundColor: '#EFF6FF' }),
+    [{ value: `Tỉ lệ tham dự = (Có mặt + Đi trễ) / Lượt điểm danh. Tổng số buổi ${word.toLowerCase()} trong kỳ: ${events.length}.`, columnSpan: 8, textColor: '#64748B', fontSize: 10 }],
   ]
 
-  // Sheet 4: per member
-  const sheet4 = [
-    title(`TỔNG HỢP THEO NGƯỜI – ${period}`, 11),
-    head(['STT', 'Họ tên', 'Ngành', 'Số buổi', 'Có mặt', 'Đi trễ', 'Có phép', 'Vắng', 'Tỉ lệ tham dự', 'Đi họp\n(có mặt/tổng)', 'Đi công tác\n(có mặt/tổng)']),
+  // Per member
+  const sheetPerson = [
+    title(`TỔNG HỢP ${word} THEO NGƯỜI – ${period}`, 9),
+    head(['STT', 'Họ tên', 'Ngành', 'Số buổi', 'Có mặt', 'Đi trễ', 'Có phép', 'Vắng', 'Tỉ lệ tham dự']),
     ...byPerson(events, marks, branches).map((p, i) => [
       { ...NUM, value: i + 1 }, { value: p.name, ...CELL, ...BOLD }, { value: branchName(p.branchId), ...CELL },
       { ...NUM, value: p.tally.total }, { ...NUM, value: p.tally.PRESENT }, { ...NUM, value: p.tally.LATE }, { ...NUM, value: p.tally.EXCUSED },
       { ...NUM, value: p.tally.ABSENT, ...(p.tally.ABSENT ? { textColor: '#DC2626' } : {}) },
-      rateCell(p.tally, { ...BOLD, textColor: '#1D4ED8' }), { value: ratio(p.meeting), ...CELL, align: 'center' as const }, { value: ratio(p.work), ...CELL, align: 'center' as const },
+      rateCell(p.tally, { ...BOLD, textColor: '#1D4ED8' }),
     ]),
   ]
 
-  // Sheet 5: who missed ABSENCE_LIMIT or more công tác in a month
-  const warnings = absenceWarnings(events, marks)
-  const sheet5 = [
+  // Công tác only: who missed ABSENCE_LIMIT or more in a month
+  const warnings = kind === 'WORK' ? absenceWarnings(events, marks) : []
+  const sheetWarn = [
     title(`NGHỈ CÔNG TÁC TỪ ${ABSENCE_LIMIT} LẦN/THÁNG – ${period}`, 7),
     head(['Tháng', 'Họ tên', 'Ngành', 'Số lần nghỉ', 'Vắng', 'Có phép', 'Các ngày nghỉ']),
     ...warnings.map(w => [
@@ -186,10 +209,10 @@ export async function exportEventsExcel(allEvents: OrgEvent[], allMarks: EventMa
 
   const W = (...w: number[]) => w.map(width => ({ width }))
   await writeXlsxFile([
-    { sheet: 'Theo ngành', data: sheet3, stickyRowsCount: 2, columns: W(16, 9, 13, 9, 9, 9, 9, 13, 12, 14) },
-    { sheet: 'Theo người', data: sheet4, stickyRowsCount: 2, columns: W(6, 28, 13, 9, 9, 9, 9, 9, 13, 14, 14) },
-    { sheet: 'Cảnh báo nghỉ', data: sheet5, stickyRowsCount: 2, columns: W(10, 28, 13, 12, 8, 9, 30) },
-    { sheet: 'Danh sách buổi', data: sheet1, stickyRowsCount: 2, columns: W(6, 12, 11, 13, 32, ...branches.map(() => 12), 10, 9, 30) },
-    { sheet: 'Chi tiết điểm danh', data: sheet2, stickyRowsCount: 2, columns: W(7, 12, 13, 32, 13, 28, 20) },
-  ]).toFile(`Diem-danh-hop-cong-tac_${from}_${to}.xlsx`)
+    { sheet: 'Theo ngành', data: sheetBranch, stickyRowsCount: 2, columns: W(16, 9, 13, 9, 9, 9, 9, 13) },
+    { sheet: 'Theo người', data: sheetPerson, stickyRowsCount: 2, columns: W(6, 28, 13, 9, 9, 9, 9, 9, 13) },
+    ...(kind === 'WORK' ? [{ sheet: 'Cảnh báo nghỉ', data: sheetWarn, stickyRowsCount: 2, columns: W(10, 28, 13, 12, 8, 9, 30) }] : []),
+    { sheet: 'Danh sách buổi', data: sheetEvents, stickyRowsCount: 2, columns: W(6, 12, 11, 32, ...branches.map(() => 12), 10, 9, 30) },
+    { sheet: 'Chi tiết điểm danh', data: sheetDetail, stickyRowsCount: 2, columns: W(7, 12, 32, 13, 28, 20) },
+  ]).toFile(`Diem-danh-${kind === 'MEETING' ? 'hop' : 'cong-tac'}_${from}_${to}.xlsx`)
 }

@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import EventAttendanceSheet from '@/components/EventAttendanceSheet.vue'
+import EventExportPanel from '@/components/EventExportPanel.vue'
 import { useApp } from '@/composables/useApp'
 import { isNetworkError } from '@/services/attendanceOutbox'
+import { ensureMeetingEvent, eventMarks, meetingAttendance } from '@/services/eventService'
 import { deleteMeeting, deleteMeetingFile, listMeetings, markMeetingViewed, MAX_FILE_MB, notifyMeeting, saveMeeting, summarizeMeeting, uploadMeetingFile } from '@/services/meetingService'
-import type { Meeting, MeetingFile } from '@/types'
+import type { EventMark, Meeting, MeetingFile, OrgEvent } from '@/types'
 import { todayISO, weekdayLabel } from '@/utils/date'
-const router=useRouter();const {state,refresh,isSuper,readOnly}=useApp()
+import { canEditBranch, homeBranch } from '@/utils/roles'
+const router=useRouter();const route=useRoute();const {state,refresh,isSuper,readOnly}=useApp()
 const meetings=ref<Meeting[]>([]);const loading=ref(true);const loadError=ref('');const toast=ref('')
 const openId=ref<string|null>(null)
 async function load(){
@@ -25,9 +29,32 @@ onMounted(async()=>{
   // Leaders' documents, not for the shared thư ký ngành login
   if(readOnly.value){router.replace('/profile');return}
   await load()
-  const latest=meetings.value[0];if(latest)toggle(latest)
+  // Opened from Điểm danh họp & công tác ("📁 Tài liệu họp"): that meeting, otherwise the latest
+  const wanted=meetings.value.find(m=>m.id===route.query.open)??meetings.value[0];if(wanted)toggle(wanted)
 })
 function say(msg:string){toast.value=msg;setTimeout(()=>{if(toast.value===msg)toast.value=''},3500)}
+
+// ── Điểm danh buổi họp: marked right here, branch by branch ──────────────────
+// undefined: not loaded yet; null: no attendance for this meeting yet
+const att=ref<Record<string,{eventId:string;came:number;total:number}|null|undefined>>({})
+const loadAtt=(id:string)=>meetingAttendance(id).then(a=>att.value={...att.value,[id]:a}).catch(()=>undefined)
+watch(openId,id=>{if(id)loadAtt(id)})
+const opening=ref('')
+const marking=ref<{meetingId:string;event:OrgEvent;marks:EventMark[]}|null>(null)
+// Ban điều hành marks every branch; a branch leader helps mark their own
+const canMark=(branchId:string)=>canEditBranch(state.profile,branchId)
+async function openAttendance(m:Meeting){
+  opening.value=m.id
+  try{
+    // Ban điều hành: created on first use if missing; leaders open what exists
+    const id=isSuper.value?await ensureMeetingEvent(m):att.value[m.id]?.eventId
+    if(!id)return
+    if(!state.data)await refresh()
+    marking.value={meetingId:m.id,event:{id,kind:'MEETING',title:m.title,date:m.date,notes:null,createdAt:'',meetingId:m.id},marks:await eventMarks(id)}
+  }catch(e:any){say(isNetworkError(e)?'Không có mạng, chưa mở được điểm danh.':(e?.message??'Không mở được điểm danh'))}
+  finally{opening.value=''}
+}
+async function onMarked(){const id=marking.value?.meetingId;marking.value=null;if(id)await loadAtt(id);say('Đã lưu điểm danh buổi họp')}
 
 const fmtDate=(d:string)=>`${weekdayLabel(d)} ${d.slice(8,10)}/${d.slice(5,7)}/${d.slice(0,4)}`
 const fmtTime=(iso:string)=>{const d=new Date(iso);return`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`}
@@ -52,13 +79,16 @@ async function submit(){
     const id=await saveMeeting({id:f.id,title:f.title.trim(),date:f.date,notes:f.notes.trim()||null})
     // The author has obviously seen it; don't flag it "Mới" for them
     await markMeetingViewed(id).catch(()=>undefined)
+    // Every meeting gets its attendance, kept in step with the meeting's title and date
+    const linked=await ensureMeetingEvent({id,title:f.title.trim(),date:f.date}).then(()=>true,()=>false)
     editing.value=null;await load();openId.value=id
+    if(!linked)say('Đã lưu buổi họp, nhưng chưa tạo được mục điểm danh. Bấm "Điểm danh buổi họp" để thử lại.')
   }
   catch(e:any){formError.value=e?.message??'Không lưu được'}
   finally{busy.value=false}
 }
 async function remove(m:Meeting){
-  if(!confirm(`Xoá "${m.title}" và ${m.files.length} tài liệu? Không thể hoàn tác.`))return
+  if(!confirm(`Xoá "${m.title}" và ${m.files.length} tài liệu? Không thể hoàn tác. (Điểm danh của buổi họp vẫn được giữ cho báo cáo.)`))return
   try{await deleteMeeting(m);await load();say('Đã xoá buổi họp')}catch(e:any){say(e?.message??'Không xoá được')}
 }
 
@@ -104,8 +134,9 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
 </script>
 <template><div class="page">
 <div class="page-head"><div><div class="eyebrow">BAN ĐIỀU HÀNH</div><h1>📁 Họp tháng</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<p class="note">ℹ️ <template v-if="isSuper">Tạo buổi họp, đính kèm file Word/PDF hoặc chụp ảnh nội dung, rồi bấm <b>"Báo cho các trưởng ngành"</b> để mọi người nhận thông báo. Bạn xem được ai đã mở, ai chưa.</template><template v-else>Nội dung và tài liệu các buổi họp tháng do Ban điều hành đăng. Bấm vào ảnh để xem lớn, bấm vào file để mở.</template></p>
+<p class="note">ℹ️ <template v-if="isSuper">Tạo buổi họp, đính kèm file Word/PDF hoặc chụp ảnh nội dung, rồi bấm <b>"Báo cho các trưởng ngành"</b> để mọi người nhận thông báo. Bạn xem được ai đã mở, ai chưa. Mở một buổi họp rồi bấm <b>📋 Điểm danh buổi họp</b> để điểm danh theo ngành.</template><template v-else>Nội dung và tài liệu các buổi họp tháng do Ban điều hành đăng. Bấm vào ảnh để xem lớn, bấm vào file để mở. Mở một buổi họp để <b>điểm danh giúp ngành mình</b>.</template></p>
 <button v-if="isSuper" class="primary-btn add" @click="newMeeting">＋ Tạo buổi họp</button>
+<details class="ex-wrap"><summary>📊 Báo cáo Excel điểm danh họp</summary><EventExportPanel kind="MEETING"/></details>
 <p v-if="loading&&!meetings.length" class="subtle center">Đang tải…</p>
 <p v-else-if="loadError" class="warning">{{loadError}} <button class="link" @click="load">Thử lại</button></p>
 <p v-else-if="!meetings.length" class="subtle center">Chưa có buổi họp nào{{isSuper?'. Bấm "Tạo buổi họp" để bắt đầu.':'.'}}</p>
@@ -117,6 +148,11 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
     <b class="chev">{{openId===m.id?'▴':'▾'}}</b>
   </button>
   <div v-if="openId===m.id" class="m-body">
+    <button v-if="isSuper||att[m.id]" class="att-btn" :disabled="opening===m.id" @click="openAttendance(m)">
+      <span>📋 Điểm danh buổi họp</span>
+      <b v-if="att[m.id]?.total">{{att[m.id]!.came}}/{{att[m.id]!.total}} có mặt ›</b><b v-else-if="opening===m.id">Đang mở…</b><b v-else class="todo">Chưa điểm danh ›</b>
+    </button>
+    <p v-else-if="att[m.id]===null" class="hint">📋 Ban điều hành chưa mở điểm danh cho buổi họp này.</p>
     <p v-if="m.notes" class="notes">{{m.notes}}</p>
     <div v-if="m.summary" class="ai-sum">
       <div class="ai-head">✨ Tóm tắt bởi AI<small v-if="m.summarizedAt"> · {{fmtTime(m.summarizedAt)}}</small></div>
@@ -149,6 +185,7 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
 </article>
 </div>
 <div v-if="toast" class="toast">{{toast}}</div>
+<EventAttendanceSheet v-if="marking&&state.data" :key="marking.event.id" :event="marking.event" :events="[]" :marks="marking.marks" :branches="state.data.branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="false" :start-branch="homeBranch(state.profile)" @close="marking=null" @saved="onMarked"/>
 
 <Teleport to="body"><div v-if="editing" class="overlay sheet-overlay" @click.self="editing=null"><section class="sheet">
   <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi họp':'📁 Tạo buổi họp'}}</strong><button class="x" @click="editing=null">✕</button></div>
@@ -186,6 +223,8 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
 .m-body{padding:0 14px 14px;display:grid;gap:10px}
 .ai-sum{background:linear-gradient(135deg,#f5f3ff,#eff6ff);border:1px solid #ddd6fe;border-radius:14px;padding:11px 12px;display:grid;gap:6px;font-size:.86rem;line-height:1.5;color:#1e293b}.ai-head{font-weight:900;color:#5b21b6}.ai-head small{color:#7c3aed;font-weight:700}.ai-sum ul{margin:0;padding-left:18px;display:grid;gap:3px}.ai-sub{font-weight:900;color:#15803d;margin-top:4px}.acts .who{color:#64748b;font-weight:600}.ai-note{margin:2px 0 0;font-size:.72rem;color:#64748b}
 .ai-btn{border:0;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;border-radius:12px;padding:12px;font-weight:900}.ai-btn:disabled{opacity:.6}
+.ex-wrap{margin-bottom:12px}.ex-wrap summary{cursor:pointer;list-style:none;background:#fff;border:1px solid #e7edf5;border-radius:14px;padding:11px 13px;font-weight:900;font-size:.88rem;color:#15803d}.ex-wrap summary::-webkit-details-marker{display:none}.ex-wrap[open] summary{margin-bottom:8px}.ex-wrap :deep(.export){margin-bottom:0}
+.att-btn{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:12px;padding:11px 12px;font-weight:800;font-size:.88rem;text-align:left}.att-btn b{flex:none;font-size:.8rem;color:#4f46e5}.att-btn b.todo{color:#b45309}.att-btn:disabled{opacity:.6}
 .notes{margin:0;white-space:pre-wrap;font-size:.88rem;line-height:1.5;color:#334155;background:#f8fafc;border-radius:12px;padding:10px}
 .thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .thumb{position:relative;aspect-ratio:1;border:0;padding:0;border-radius:10px;overflow:hidden;background:#f1f5f9;display:grid;place-items:center;font-size:1.4rem}

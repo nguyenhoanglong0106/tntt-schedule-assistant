@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absenceWarnings, byBranch, byPerson, inRange, monthMisses, rate, tally } from '../src/utils/eventReport'
+import { absenceWarnings, byBranch, byPerson, datesBetween, inRange, monthMisses, rate, tally, weeklyDates } from '../src/utils/eventReport'
 import type { Branch, EventMark, OrgEvent } from '../src/types'
 
 const branches: Branch[] = [
@@ -77,5 +77,31 @@ describe('cảnh báo nghỉ công tác', () => {
     expect(monthMisses(c3, 'an', 'ABSENT', evs, ms)).toBe(3)
     expect(monthMisses(c3, 'an', 'PRESENT', evs, ms)).toBe(2)
     expect(monthMisses(evs[4], 'binh', 'ABSENT', evs, ms)).toBe(0)
+  })
+})
+
+describe('công tác nhiều ngày', () => {
+  it('lists every day of the range, across month ends', () => {
+    expect(datesBetween('2026-12-28', '2027-01-02')).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'])
+    expect(datesBetween('2026-12-07', '2026-12-07')).toEqual(['2026-12-07'])
+  })
+  it('refuses a backwards or too long range', () => {
+    expect(datesBetween('2026-12-08', '2026-12-07')).toEqual([])
+    expect(datesBetween('2026-12-01', '2027-12-01')).toEqual([])
+    expect(datesBetween('2026-12-01', '2026-12-31')).toHaveLength(31)
+  })
+})
+
+describe('công tác lặp hằng tuần', () => {
+  it('picks every chosen weekday of the range', () => {
+    // 06/12/2026 is a Sunday
+    expect(weeklyDates('2026-12-01', '2026-12-31', [0])).toEqual(['2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27'])
+    expect(weeklyDates('2026-12-01', '2026-12-08', [0, 6])).toEqual(['2026-12-05', '2026-12-06'])
+  })
+  it('refuses no weekday, a backwards range or more than about six months', () => {
+    expect(weeklyDates('2026-12-01', '2026-12-31', [])).toEqual([])
+    expect(weeklyDates('2026-12-31', '2026-12-01', [0])).toEqual([])
+    expect(weeklyDates('2026-12-01', '2027-12-01', [0])).toEqual([])
+    expect(weeklyDates('2026-12-01', '2027-05-31', [0]).length).toBe(26)
   })
 })

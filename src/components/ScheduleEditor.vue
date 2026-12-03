@@ -10,7 +10,7 @@ const props=defineProps<{data:AppData;profile:Profile;existing?:Schedule|null;hi
 // A schedule whose task type was removed later still opens: its own type stays a choice for it
 const types=computed(()=>{const e=props.existing;return e&&!props.data.taskTypes.some(t=>t.code===e.taskCode)?[...props.data.taskTypes,{id:e.taskTypeId,code:e.taskCode,name:e.taskName,icon:e.taskIcon}]:props.data.taskTypes})
 const taskChoices=computed(()=>props.hideReading?types.value.filter(t=>t.code!=='READING'):types.value)
-// Vệ sinh by default, unless Ban điều hành removed it
+// Vệ sinh by default while it is still a branch task (it became a công tác of the Đoàn in Dec 2026), else the first choice
 const defaultCode=taskChoices.value.find(t=>t.code==='CLEANING')?.code??taskChoices.value[0]?.code??'CLEANING'
 type QuickSave={id?:string;taskTypeId:string;taskCode:TaskCode;taskName:string;taskIcon:string;branchId:string;date:string;startTime:string|null;assignees:Assignee[];reminders:number[]}
 const emit=defineEmits<{save:[QuickSave];cancel:[];delete:[]}>()

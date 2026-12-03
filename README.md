@@ -9,7 +9,8 @@ Web App/PWA mobile-first để quản lý lịch phân công 5 Ngành **Chiên �
 - Lịch chung: mọi Admin xem được toàn bộ, Admin Ngành chỉ sửa Ngành mình.
 - Đọc sách xoay tự động `Chiên → Ấu → Thiếu → Nghĩa → Hiệp`, cấu hình bằng ngày bắt đầu + Ngành bắt đầu.
 - Các ngày đọc sách: T2, T3, T5, CN; Calendar luôn hiển thị Ngành đọc sách của tuần và cảnh báo slot chưa phân công.
-- Bán kem / Trực văn phòng / Vệ sinh: mỗi Ngành tự chọn ngày, giờ, người/lớp; nhiều Ngành có thể cùng có lịch.
+- Bán kem / Trực văn phòng: mỗi Ngành tự chọn ngày, giờ, người/lớp; nhiều Ngành có thể cùng có lịch.
+- Vệ sinh Nhà Giáo Lý: việc chung của Đoàn, tạo trong Điểm danh công tác (có lặp hằng tuần) và điểm danh theo ngành.
 - Thành viên và lớp.
 - Nhiều người/lớp cho một lịch.
 - Nhiều mốc nhắc trước.

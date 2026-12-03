@@ -2,20 +2,24 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import EventAttendanceSheet from '@/components/EventAttendanceSheet.vue'
+import EventExportPanel from '@/components/EventExportPanel.vue'
 import { useApp } from '@/composables/useApp'
 import { isNetworkError } from '@/services/attendanceOutbox'
-import { deleteEvent, listEvents, saveEvent } from '@/services/eventService'
-import type { EventKind, EventMark, OrgEvent } from '@/types'
-import { addMonths, todayISO, weekdayLabel } from '@/utils/date'
-import { ABSENCE_LIMIT, absenceWarnings, EVENT_KIND, exportEventsExcel, inRange, rate, tally } from '@/utils/eventReport'
-import { periodRange } from '@/utils/kpi'
+import { createEvents, deleteEvent, listEvents, saveEvent } from '@/services/eventService'
+import type { EventMark, OrgEvent } from '@/types'
+import { addDays, addMonths, todayISO, weekdayLabel } from '@/utils/date'
+import { ABSENCE_LIMIT, absenceWarnings, datesBetween, MAX_EVENT_DAYS, MAX_WEEKLY_DAYS, rate, tally, weeklyDates } from '@/utils/eventReport'
 import { canEditBranch, homeBranch, textOn } from '@/utils/roles'
+// Công tác only; meeting attendance lives with the meeting in Họp tháng & tài liệu
 const router=useRouter();const {state,refresh,isSuper,readOnly}=useApp();const today=todayISO()
 const events=ref<OrgEvent[]>([]);const marks=ref<EventMark[]>([]);const loading=ref(true);const loadError=ref('');const toast=ref('')
 async function load(){
   loading.value=true;loadError.value=''
-  try{const r=await listEvents();events.value=r.events;marks.value=r.marks}
-  catch(e:any){loadError.value=isNetworkError(e)?'Không có mạng. Cần có mạng để xem điểm danh họp & công tác.':(e?.message??'Không tải được danh sách')}
+  try{
+    const r=await listEvents();events.value=r.events.filter(e=>e.kind==='WORK')
+    const ids=new Set(events.value.map(e=>e.id));marks.value=r.marks.filter(m=>ids.has(m.eventId))
+  }
+  catch(e:any){loadError.value=isNetworkError(e)?'Không có mạng. Cần có mạng để xem điểm danh công tác.':(e?.message??'Không tải được danh sách')}
   finally{loading.value=false}
 }
 onMounted(async()=>{
@@ -29,8 +33,6 @@ const branches=computed(()=>state.data?.branches??[])
 const fmtDate=(d:string)=>`${weekdayLabel(d)} ${d.slice(8,10)}/${d.slice(5,7)}/${d.slice(0,4)}`
 
 // ── List ────────────────────────────────────────────────────────────────────
-const filter=ref<EventKind|'ALL'>('ALL')
-const shown=computed(()=>filter.value==='ALL'?events.value:events.value.filter(e=>e.kind===filter.value))
 const marksOf=(id:string)=>marks.value.filter(m=>m.eventId===id)
 const branchTally=(id:string,branchId:string)=>tally(marksOf(id).filter(m=>m.branchId===branchId))
 const pct=(r:number|null)=>r===null?'—':`${Math.round(r*100)}%`
@@ -46,20 +48,48 @@ const warnMonth=ref(today.slice(0,7))
 const warnLabel=computed(()=>`${Number(warnMonth.value.slice(5,7))}/${warnMonth.value.slice(0,4)}`)
 const stepMonth=(d:number)=>{warnMonth.value=addMonths(`${warnMonth.value}-01`,d).slice(0,7)}
 const warnings=computed(()=>absenceWarnings(events.value,marks.value).filter(w=>w.month===warnMonth.value))
-const workInMonth=computed(()=>events.value.filter(e=>e.kind==='WORK'&&e.date.startsWith(warnMonth.value)).length)
+const workInMonth=computed(()=>events.value.filter(e=>e.date.startsWith(warnMonth.value)).length)
 const branchOf=(id:string)=>branches.value.find(b=>b.id===id)
 
 // ── Ban điều hành: create / edit / delete ───────────────────────────────────
-const editing=ref<{id?:string;kind:EventKind;title:string;date:string;notes:string}|null>(null)
+// One event per day: a single day, every day of a range (a công tác lasting several days),
+// or every chosen weekday of a range (weekly cleaning); days in `skip` are left out
+type Mode='one'|'range'|'weekly'
+const MODES:{id:Mode;label:string}[]=[{id:'one',label:'📅 Một ngày'},{id:'range',label:'🗓️ Nhiều ngày'},{id:'weekly',label:'🔁 Hằng tuần'}]
+const WEEKDAYS=[{d:1,l:'T2'},{d:2,l:'T3'},{d:3,l:'T4'},{d:4,l:'T5'},{d:5,l:'T6'},{d:6,l:'T7'},{d:0,l:'CN'}]
+const editing=ref<{id?:string;title:string;date:string;notes:string;mode:Mode;to:string;weekdays:number[];skip:string[]}|null>(null)
 const busy=ref(false);const formError=ref('')
-function newEvent(){editing.value={kind:'MEETING',title:'',date:today,notes:''};formError.value=''}
-function edit(e:OrgEvent){editing.value={id:e.id,kind:e.kind,title:e.title,date:e.date,notes:e.notes??''};formError.value=''}
+function newEvent(){editing.value={title:'',date:today,notes:'',mode:'one',to:addDays(today,6),weekdays:[0],skip:[]};formError.value=''}
+function edit(e:OrgEvent){editing.value={id:e.id,title:e.title,date:e.date,notes:e.notes??'',mode:'one',to:e.date,weekdays:[0],skip:[]};formError.value=''}
+// A sensible end date for each mode: a week for a stretch of days, about three months for a weekly repeat
+function setMode(m:Mode){const f=editing.value;if(!f)return;f.mode=m;f.skip=[];if(m==='range')f.to=addDays(f.date,6);if(m==='weekly')f.to=addDays(f.date,90)}
+function toggleWeekday(d:number){const w=editing.value?.weekdays;if(!w)return;const i=w.indexOf(d);if(i>=0)w.splice(i,1);else w.push(d)}
+const days=computed(()=>{const f=editing.value;if(!f)return[];return f.mode==='range'?datesBetween(f.date,f.to):f.mode==='weekly'?weeklyDates(f.date,f.to,f.weekdays):[]})
+const picked=computed(()=>days.value.filter(d=>!editing.value?.skip.includes(d)))
+const rangeError=computed(()=>{
+  const f=editing.value;if(!f||f.mode==='one'||!f.date||!f.to||days.value.length)return''
+  if(f.to<f.date)return'Ngày kết thúc phải sau ngày bắt đầu.'
+  if(f.mode==='range')return`Tối đa ${MAX_EVENT_DAYS} ngày mỗi lần tạo.`
+  if(!f.weekdays.length)return'Chọn ít nhất một thứ trong tuần.'
+  if(f.to>addDays(f.date,MAX_WEEKLY_DAYS-1))return'Lặp hằng tuần tối đa khoảng 6 tháng mỗi lần tạo.'
+  return'Không có ngày nào khớp thứ đã chọn.'
+})
+function toggleDay(d:string){const s=editing.value?.skip;if(!s)return;const i=s.indexOf(d);if(i>=0)s.splice(i,1);else s.push(d)}
+const dm=(d:string)=>`${d.slice(8,10)}/${d.slice(5,7)}`
 async function submit(){
   const f=editing.value;if(!f)return
   if(!f.title.trim()||!f.date){formError.value='Cần nhập tên buổi và ngày.';return}
+  const dates=f.id||f.mode==='one'?[f.date]:picked.value
+  if(!dates.length){formError.value=rangeError.value||'Chọn ít nhất một ngày.';return}
   busy.value=true;formError.value=''
   try{
-    const id=await saveEvent({id:f.id,kind:f.kind,title:f.title.trim(),date:f.date,notes:f.notes.trim()||null})
+    const base={kind:'WORK' as const,title:f.title.trim(),notes:f.notes.trim()||null}
+    if(dates.length>1){
+      await createEvents(base,dates);editing.value=null;await load()
+      say(`Đã tạo ${dates.length} buổi, từ ${dm(dates[0])} đến ${dm(dates[dates.length-1])}. Bấm vào từng ngày để điểm danh.`)
+      return
+    }
+    const id=await saveEvent({id:f.id,...base,date:dates[0]})
     const isNew=!f.id;editing.value=null;await load()
     // A new event goes straight to marking
     if(isNew)openId.value=id
@@ -74,42 +104,13 @@ async function remove(e:OrgEvent){
 }
 async function onSaved(){openId.value=null;await load();say('Đã lưu điểm danh')}
 
-// ── Excel ───────────────────────────────────────────────────────────────────
-type Preset='year'|'schoolYear'|'lastYear'|'month'|'custom'
-const PRESETS:{id:Preset;label:string}[]=[{id:'year',label:'Năm nay'},{id:'schoolYear',label:'Năm học'},{id:'lastYear',label:'Năm ngoái'},{id:'month',label:'Tháng này'},{id:'custom',label:'Tự chọn'}]
-const preset=ref<Preset>('year')
-const custom=ref({from:`${today.slice(0,4)}-01-01`,to:today})
-const range=computed(()=>{
-  if(preset.value==='custom')return{...custom.value,label:'Từ ngày đến ngày'}
-  if(preset.value==='lastYear'){const y=Number(today.slice(0,4))-1;return{from:`${y}-01-01`,to:`${y}-12-31`,label:`Năm ${y}`}}
-  return periodRange(preset.value,today)
-})
-const inPeriod=computed(()=>inRange(events.value,range.value.from,range.value.to))
-const periodRate=computed(()=>{const ids=new Set(inPeriod.value.map(e=>e.id));return rate(tally(marks.value.filter(m=>ids.has(m.eventId))))})
-const exporting=ref(false)
-async function doExport(){
-  const r=range.value
-  if(!r.from||!r.to||r.from>r.to){say('Ngày bắt đầu phải trước ngày kết thúc');return}
-  if(!inPeriod.value.length){say('Không có buổi nào trong khoảng thời gian này');return}
-  exporting.value=true
-  try{await exportEventsExcel(events.value,marks.value,branches.value,r.from,r.to,r.label)}
-  catch(e:any){say(e?.message??'Không xuất được file Excel')}
-  finally{exporting.value=false}
-}
 </script>
 <template><div class="page">
-<div class="page-head"><div><div class="eyebrow">BAN ĐIỀU HÀNH</div><h1>📌 Điểm danh họp &amp; công tác</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<p class="note">ℹ️ <template v-if="isSuper">Tạo buổi <b>họp</b> hoặc <b>công tác</b>, rồi điểm danh từng người theo ngành. Cuối năm (hoặc bất kỳ khoảng thời gian nào) bấm <b>Xuất Excel</b> để có báo cáo.</template><template v-else>Ban điều hành tạo các buổi họp và công tác. Bạn bấm vào một buổi để <b>điểm danh giúp ngành mình</b> và xem các ngành khác.</template></p>
-<button v-if="isSuper" class="primary-btn add" @click="newEvent">＋ Tạo buổi họp / công tác</button>
+<div class="page-head"><div><div class="eyebrow">BAN ĐIỀU HÀNH</div><h1>🛠️ Điểm danh công tác</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
+<p class="note">ℹ️ <template v-if="isSuper">Tạo buổi <b>công tác</b> (một hoặc nhiều ngày), rồi điểm danh từng người theo ngành. Cuối năm (hoặc bất kỳ khoảng thời gian nào) bấm <b>Xuất Excel</b> để có báo cáo. Điểm danh <b>họp</b> nằm trong 📁 Họp tháng &amp; tài liệu.</template><template v-else>Ban điều hành tạo các buổi công tác. Bạn bấm vào một buổi để <b>điểm danh giúp ngành mình</b> và xem các ngành khác.</template></p>
+<button v-if="isSuper" class="primary-btn add" @click="newEvent">＋ Tạo buổi công tác</button>
 
-<section class="export surface">
-  <div class="ex-title">📊 Báo cáo Excel</div>
-  <div class="chips"><button v-for="p in PRESETS" :key="p.id" :class="{on:preset===p.id}" @click="preset=p.id">{{p.label}}</button></div>
-  <div v-if="preset==='custom'" class="dates"><label>Từ ngày<input v-model="custom.from" type="date"/></label><label>Đến ngày<input v-model="custom.to" type="date"/></label></div>
-  <p class="ex-sum"><template v-if="preset!=='custom'">{{range.label}}: </template>{{inPeriod.length}} buổi ({{inPeriod.filter(e=>e.kind==='MEETING').length}} họp, {{inPeriod.filter(e=>e.kind==='WORK').length}} công tác) · tham dự {{pct(periodRate)}}</p>
-  <button class="ex-btn" :disabled="exporting||loading" @click="doExport">{{exporting?'Đang tạo file…':'📊 Xuất Excel'}}</button>
-  <p class="hint">File gồm 5 trang: tổng hợp theo ngành, theo người, cảnh báo nghỉ, danh sách buổi và chi tiết điểm danh.</p>
-</section>
+<EventExportPanel kind="WORK" :events="events" :marks="marks"/>
 
 <section class="warn-card" :class="{ok:!warnings.length}">
   <div class="w-head"><button @click="stepMonth(-1)">‹</button><strong>⚠️ Nghỉ công tác từ {{ABSENCE_LIMIT}} lần · tháng {{warnLabel}}</strong><button @click="stepMonth(1)">›</button></div>
@@ -120,16 +121,15 @@ async function doExport(){
     <span class="w-n">{{w.absent+w.excused}} lần</span>
     <small>{{[w.absent&&`${w.absent} vắng`,w.excused&&`${w.excused} có phép`].filter(Boolean).join(', ')}} · ngày {{w.dates.map(d=>`${d.slice(8,10)}/${d.slice(5,7)}`).join(', ')}}</small>
   </div>
-  <p class="hint">Tính cả vắng có phép và không phép, trong số các buổi <b>công tác</b> của tháng (không tính họp).</p>
+  <p class="hint">Tính cả vắng có phép và không phép, trong số các buổi công tác của tháng.</p>
 </section>
 
-<div class="filter"><button v-for="k in (['ALL','MEETING','WORK'] as const)" :key="k" :class="{on:filter===k}" @click="filter=k">{{k==='ALL'?'Tất cả':`${EVENT_KIND[k].icon} ${EVENT_KIND[k].label}`}}</button></div>
 <p v-if="loading&&!events.length" class="subtle center">Đang tải…</p>
 <p v-else-if="loadError" class="warning">{{loadError}} <button class="link" @click="load">Thử lại</button></p>
-<p v-else-if="!shown.length" class="subtle center">Chưa có buổi nào{{isSuper&&filter==='ALL'?'. Bấm "Tạo buổi họp / công tác" để bắt đầu.':'.'}}</p>
+<p v-else-if="!events.length" class="subtle center">Chưa có buổi công tác nào{{isSuper?'. Bấm "Tạo buổi công tác" để bắt đầu.':'.'}}</p>
 <div class="stack">
-  <button v-for="e in shown" :key="e.id" class="ev" @click="openId=e.id">
-    <div class="ev-top"><span class="kind" :style="{'--c':EVENT_KIND[e.kind].color}">{{EVENT_KIND[e.kind].icon}} {{EVENT_KIND[e.kind].label}}</span><span class="date">🗓 {{fmtDate(e.date)}}</span></div>
+  <button v-for="e in events" :key="e.id" class="ev" @click="openId=e.id">
+    <span class="date">🗓 {{fmtDate(e.date)}}</span>
     <strong class="ev-title">{{e.title}}</strong>
     <div v-if="marksOf(e.id).length" class="bchips">
       <span v-for="b in branches" :key="b.id" class="bchip" :style="{'--c':b.colorHex,'--t':textOn(b.colorHex)}"><i>{{b.name}}</i>{{branchTally(e.id,b.id).total?`${branchTally(e.id,b.id).PRESENT+branchTally(e.id,b.id).LATE}/${branchTally(e.id,b.id).total}`:'—'}}</span>
@@ -144,13 +144,23 @@ async function doExport(){
 <EventAttendanceSheet v-if="opened&&state.data" :key="opened.id" :event="opened" :events="events" :marks="marks" :branches="branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="isSuper" :start-branch="myBranch" @close="openId=null" @saved="onSaved" @edit="edit(opened)" @remove="remove(opened)"/>
 
 <Teleport to="body"><div v-if="editing" class="overlay sheet-overlay edit-overlay" @click.self="editing=null"><section class="sheet">
-  <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi':'📌 Tạo buổi'}}</strong><button class="x" @click="editing=null">✕</button></div>
+  <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi công tác':'🛠️ Tạo buổi công tác'}}</strong><button class="x" @click="editing=null">✕</button></div>
   <div class="s-body">
-    <div class="kinds"><button v-for="k in (['MEETING','WORK'] as const)" :key="k" :class="{on:editing.kind===k}" :style="{'--c':EVENT_KIND[k].color}" @click="editing.kind=k">{{EVENT_KIND[k].icon}} {{EVENT_KIND[k].label}}</button></div>
-    <label>Tên buổi<input v-model="editing.title" :placeholder="editing.kind==='MEETING'?'Họp Ban điều hành tháng 12':'Dọn dẹp chuẩn bị Giáng Sinh'"/></label>
-    <label>Ngày<input v-model="editing.date" type="date"/></label>
+    <label>Tên buổi<input v-model="editing.title" :placeholder="editing.mode==='weekly'?'Vệ sinh Nhà Giáo Lý':'Dọn dẹp chuẩn bị Giáng Sinh'"/></label>
+    <div v-if="!editing.id" class="when"><span>Ngày áp dụng</span><div class="mode"><button v-for="m in MODES" :key="m.id" :class="{on:editing.mode===m.id}" @click="setMode(m.id)">{{m.label}}</button></div></div>
+    <label v-if="editing.mode==='one'">Ngày<input v-model="editing.date" type="date"/></label>
+    <template v-else>
+      <div class="dates"><label>Từ ngày<input v-model="editing.date" type="date"/></label><label>Đến ngày<input v-model="editing.to" type="date" :min="editing.date"/></label></div>
+      <div v-if="editing.mode==='weekly'" class="when"><span>Lặp vào các thứ</span><div class="wdays"><button v-for="w in WEEKDAYS" :key="w.d" :class="{on:editing.weekdays.includes(w.d)}" @click="toggleWeekday(w.d)">{{w.l}}</button></div></div>
+      <p v-if="rangeError" class="err">{{rangeError}}</p>
+      <template v-else>
+        <div class="days"><button v-for="d in days" :key="d" :class="{off:editing.skip.includes(d)}" @click="toggleDay(d)"><small>{{weekdayLabel(d)}}</small>{{dm(d)}}</button></div>
+        <p class="hint">Bấm vào ngày để <b>bỏ</b> (ví dụ ngày nghỉ, ngày lễ). Sẽ tạo <b>{{picked.length}}</b> buổi cùng tên, mỗi ngày điểm danh riêng.</p>
+      </template>
+    </template>
     <label>Ghi chú <small>(không bắt buộc)</small><textarea v-model="editing.notes" rows="3" placeholder="Địa điểm, nội dung…"></textarea></label>
-    <p v-if="!editing.id" class="hint">Lưu xong sẽ mở ngay màn hình điểm danh của cả {{branches.length}} ngành.</p>
+    <p v-if="!editing.id&&editing.mode==='one'" class="hint">Lưu xong sẽ mở ngay màn hình điểm danh của cả {{branches.length}} ngành.</p>
+    <p v-if="editing.id" class="hint">Sửa buổi này chỉ đổi ngày {{dm(editing.date)}}. Các ngày khác của cùng đợt công tác giữ nguyên.</p>
     <p v-if="formError" class="err">{{formError}}</p>
   </div>
   <div class="s-foot"><button class="primary-btn" :disabled="busy" @click="submit">{{busy?'Đang lưu…':'💾 Lưu'}}</button></div>
@@ -161,19 +171,11 @@ async function doExport(){
 .note{margin:0 0 12px;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;border-radius:12px;padding:8px 10px;font-size:.78rem;line-height:1.45;font-weight:600}
 .add{width:100%;margin-bottom:12px;padding:12px}
 .center{text-align:center}.link{border:0;background:none;color:#1d4ed8;font-weight:800;text-decoration:underline;padding:0}
-.export{display:grid;gap:9px;margin-bottom:14px;padding:13px}.ex-title{font-weight:900}
-.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
-.chips button,.filter button{flex:none;border:1px solid #e2e8f0;background:#fff;border-radius:999px;padding:6px 11px;font-size:.8rem;font-weight:700;color:#475569}
-.chips button.on,.filter button.on{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
 .dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dates label{display:grid;gap:4px;font-size:.76rem;font-weight:800;color:#475569}
 .dates input{width:100%;min-width:0;min-height:42px;border:1px solid #dbe3ee;border-radius:10px;padding:8px;font-size:16px;background:#fff;-webkit-appearance:none;appearance:none}
-.ex-sum{margin:0;font-size:.8rem;color:#334155;font-weight:700}
-.ex-btn{border:0;background:#16a34a;color:#fff;border-radius:12px;padding:11px;font-weight:900}.ex-btn:disabled{opacity:.6}
 .hint{margin:0;font-size:.74rem;color:#64748b}
-.filter{display:flex;gap:6px;margin-bottom:10px}
 .ev{width:100%;text-align:left;border:1px solid #e7edf5;background:#fff;border-radius:16px;padding:12px 13px;display:grid;gap:7px;color:#0f172a}
-.ev-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.date{font-size:.76rem;color:#64748b;font-weight:700}
-.kind{background:color-mix(in srgb,var(--c) 12%,white);color:var(--c);border-radius:999px;padding:2px 9px;font-weight:900;font-size:.72rem}
+.date{font-size:.76rem;color:#64748b;font-weight:700}
 .ev-title{font-size:.96rem;overflow-wrap:anywhere}
 .bchips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .bchip{display:inline-flex;align-items:center;gap:5px;border:1px solid color-mix(in srgb,var(--c) 40%,white);border-radius:999px;padding:2px 8px 2px 2px;font-size:.74rem;font-weight:800;color:#334155}
@@ -198,8 +200,14 @@ async function doExport(){
 .s-body label{display:grid;gap:6px;font-size:.82rem;font-weight:800;color:#475569}.s-body label small{font-weight:600;color:#94a3b8}
 .s-body input,.s-body textarea{width:100%;min-width:0;border:1px solid #dbe3ee;border-radius:12px;padding:10px 12px;font-size:16px;background:#fff;color:#0f172a;font-weight:500;-webkit-appearance:none;appearance:none}
 .s-body input[type=date]{min-height:44px}.s-body textarea{resize:vertical}
-.kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kinds button{border:1.5px solid #e2e8f0;background:#fff;border-radius:12px;padding:11px;font-weight:900;color:#475569}
-.kinds button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,white);color:var(--c)}
+.when{display:grid;gap:6px}.when>span{font-size:.82rem;font-weight:800;color:#475569}
+.mode{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#f1f5f9;border-radius:12px;padding:4px}
+.mode button{border:0;background:transparent;border-radius:9px;padding:8px 2px;font-weight:800;color:#64748b;font-size:.8rem}.mode button.on{background:#fff;color:#1d4ed8;box-shadow:0 2px 8px rgba(15,23,42,.08)}
+.wdays{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}.wdays button{border:1.5px solid #e2e8f0;background:#fff;border-radius:10px;padding:8px 0;font-weight:900;font-size:.8rem;color:#64748b}.wdays button.on{border-color:#0d9488;background:#0d9488;color:#fff}
+.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
+.days button{border:1.5px solid #0d9488;background:#f0fdfa;color:#0f766e;border-radius:10px;padding:5px 2px;display:grid;justify-items:center;font-weight:900;font-size:.82rem}
+.days button small{font-size:.66rem;font-weight:800}
+.days button.off{border-color:#e2e8f0;background:#fff;color:#cbd5e1;text-decoration:line-through}
 .err{margin:0;color:#b91c1c;font-weight:700;font-size:.82rem}
 .s-foot{flex:none;padding:10px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #eef2f7}.s-foot .primary-btn{width:100%;padding:13px}
 </style>

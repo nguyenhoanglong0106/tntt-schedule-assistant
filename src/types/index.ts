@@ -55,7 +55,8 @@ export interface Meeting {
 }
 /** Họp or công tác that Ban điều hành marks attendance for, branch by branch */
 export type EventKind = 'MEETING' | 'WORK'
-export interface OrgEvent { id: string; kind: EventKind; title: string; date: string; notes: string | null; createdAt: string }
+/** meetingId: the Họp tháng (documents) this attendance belongs to, if any */
+export interface OrgEvent { id: string; kind: EventKind; title: string; date: string; notes: string | null; createdAt: string; meetingId?: string | null }
 /** One member's attendance at an event; branchId is their branch on that day */
 export interface EventMark { eventId: string; memberId: string; memberName: string; branchId: string; status: AttendanceStatus }
 export interface BreakfastItem { id: string; name: string; note: string | null; active: boolean; sortOrder: number }

@@ -30,7 +30,6 @@ const suggestions=computed(()=>{
     {label:'🗓️ Lịch tuần sau',q:`Tuần sau có những lịch gì${branch}? Nhóm theo ngày, ghi giờ và người phụ trách`},
     {label:'📖 Ai đọc sách?',q:'Tuần này và tuần sau ngành nào đọc sách, ai đọc ngày nào?'},
     {label:'🍦 Ai bán kem?',q:'Chủ nhật này ai bán kem, mấy giờ?'},
-    {label:'🧹 Ai làm vệ sinh?',q:`Tuần này ai làm vệ sinh${branch}, ngày nào, mấy giờ?`},
     {label:'🏢 Ai trực văn phòng?',q:`Tuần này ai trực văn phòng${branch}, ngày nào, mấy giờ?`},
     {label:'📋 Soạn tin tuần này',q:`Soạn tin nhắn lịch tuần này${branch} để gửi nhóm`},
     {label:'📨 Soạn tin tuần sau',q:`Soạn tin nhắn lịch tuần sau${branch} để gửi nhóm`},
@@ -41,7 +40,7 @@ const suggestions=computed(()=>{
     {label:'📊 Tổng kết tháng',q:'Tóm tắt chuyên cần tháng trước của từng ngành, ngành nào cần quan tâm?'},
     {label:'🍜 Ăn sáng CN?',q:'Chủ nhật này ăn sáng món gì? Món nào đang dẫn, ngành nào chưa chọn món?'},
     {lead:true,label:'🔔 Nhắc chọn món',q:'Soạn tin nhắc các ngành chưa chọn món ăn sáng Chủ nhật này, ghi rõ hạn chót'},
-    {lead:true,label:'⚖️ Xếp người vệ sinh',q:'Gợi ý người làm vệ sinh tuần sau cho công bằng'},
+    {lead:true,label:'⚖️ Xếp người trực VP',q:'Gợi ý người trực văn phòng tuần sau cho công bằng'},
     {lead:true,label:'📋 Chưa điểm danh',q:'Còn những buổi nào chưa điểm danh?'},
     {lead:true,label:'📁 Việc sau họp',q:'Buổi họp gần nhất có những việc cần làm gì, ai phụ trách, hạn khi nào?'},
   // Thư ký ngành cannot act on these (breakfast nags, assigning people, attendance, meetings)

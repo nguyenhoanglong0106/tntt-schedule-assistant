@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "tsc --noEmit -p tsconfig.app.json",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "version:bump": "node scripts/bump-version.mjs",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.23.0",

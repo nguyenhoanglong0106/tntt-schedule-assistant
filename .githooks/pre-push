@@ -1,0 +1,19 @@
+#!/bin/sh
+# Every push to master carries a new app version (app-version.json, shown in Cá nhân → 📦 Phiên bản).
+# If the commits being pushed don't change it, bump it in a commit of its own and ask to push again,
+# so the number goes up by one per push: 2026.0.0001 → 2026.0.0002 → …
+zero=0000000000000000000000000000000000000000
+while read local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/master" ] || continue
+  [ "$local_sha" = "$zero" ] && continue
+  [ "$remote_sha" = "$zero" ] && continue
+  if git diff --quiet "$remote_sha" "$local_sha" -- app-version.json 2>/dev/null; then
+    next=$(node scripts/bump-version.mjs) || exit 1
+    git commit -q -m "chore: version $next" -- app-version.json || exit 1
+    echo "" >&2
+    echo "📦 Đã tự tăng phiên bản lên $next (commit riêng). Hãy push lại một lần nữa." >&2
+    echo "" >&2
+    exit 1
+  fi
+done
+exit 0

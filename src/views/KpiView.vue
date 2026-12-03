@@ -6,6 +6,8 @@ import { useApp } from '@/composables/useApp'
 import { todayISO } from '@/utils/date'
 import { computeScores, PERIODS, periodRange, POINTS, STATUS_META, SUBSTITUTE_POINTS, type Period } from '@/utils/kpi'
 import { homeBranch } from '@/utils/roles'
+// Shown alone, or as a tab of a hub page (📋 Điểm danh / 📊 Thống kê & báo cáo) that has its own heading
+const props=withDefaults(defineProps<{embedded?:boolean}>(),{embedded:false})
 const router=useRouter();const {state,refresh}=useApp();const today=todayISO()
 // Branch heads start on their own branch; everyone may look at the others
 const ownBranch=()=>homeBranch(state.profile)
@@ -26,10 +28,10 @@ const dm=(iso:string)=>`${iso.slice(8,10)}/${iso.slice(5,7)}`
 // Opened from the 1st-of-month notification (/kpi?report=YYYY-MM) or the button
 const route=useRoute()
 const reportMonth=ref<string|null>(typeof route.query.report==='string'?route.query.report:null)
-function closeReport(){reportMonth.value=null;if(route.query.report)router.replace('/kpi')}
+function closeReport(){reportMonth.value=null;if(route.query.report)router.replace({query:{...route.query,report:undefined}})}
 </script>
-<template><div class="page" v-if="state.data&&state.profile">
-<div class="page-head"><div><div class="eyebrow">ĐÁNH GIÁ</div><h1>🏆 Bảng siêng năng</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
+<template><div :class="{page:!props.embedded}" v-if="state.data&&state.profile">
+<div v-if="!props.embedded" class="page-head"><div><div class="eyebrow">ĐÁNH GIÁ</div><h1>🏆 Bảng siêng năng</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
 <button class="report-btn" @click="reportMonth=''"><span>📊 Báo cáo tháng <small>(ảnh gửi Zalo / đính kèm họp)</small></span><b>›</b></button>
 <div class="seg"><button v-for="p in PERIODS" :key="p.id" :class="{on:period===p.id}" @click="period=p.id">{{p.label}}</button></div>
 <div class="chips"><button :class="{on:!branchId}" @click="branchId=null">Cả Đoàn</button><button v-for="b in state.data.branches" :key="b.id" :class="{on:branchId===b.id}" :style="{'--c':b.colorHex}" @click="branchId=b.id">{{b.name}}</button></div>

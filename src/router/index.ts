@@ -5,7 +5,8 @@ import HomeView from '@/views/HomeView.vue'
 const router=createRouter({history:createWebHistory(),routes:[
  {path:'/',component:HomeView},
  {path:'/calendar',component:()=>import('@/views/CalendarView.vue')},
- {path:'/tasks',component:()=>import('@/views/TasksView.vue')},
+ // The week's phân công list was merged into Lịch
+ {path:'/tasks',redirect:'/calendar'},
  {path:'/ai',component:()=>import('@/views/AIView.vue'),meta:{fill:true}},
  {path:'/reminders',component:()=>import('@/views/RemindersView.vue')},
  {path:'/profile',component:()=>import('@/views/ProfileView.vue')},
@@ -13,14 +14,15 @@ const router=createRouter({history:createWebHistory(),routes:[
  {path:'/branch-times',component:()=>import('@/views/BranchTimeConfigView.vue')},
  {path:'/create-admin',component:()=>import('@/views/CreateAdminView.vue')},
  {path:'/people',component:()=>import('@/views/PeopleView.vue')},
- {path:'/activity-log',component:()=>import('@/views/ActivityLogView.vue')},
- {path:'/stats',component:()=>import('@/views/StatsView.vue')},
- {path:'/attendance',component:()=>import('@/views/AttendanceView.vue')},
+ // Old addresses (links in notifications, bookmarks) land on the matching tab of the merged pages
+ {path:'/stats',redirect:to=>({path:'/reports',query:{...to.query,tab:'phan-cong'}})},
+ {path:'/kpi',redirect:to=>({path:'/reports',query:{...to.query,tab:'sieng-nang'}})},
+ {path:'/events',redirect:to=>({path:'/attendance',query:{...to.query,tab:'cong-tac'}})},
+ {path:'/reports',component:()=>import('@/views/ReportsView.vue')},
+ {path:'/attendance',component:()=>import('@/views/AttendanceHubView.vue')},
  {path:'/checkin',component:()=>import('@/views/CheckinView.vue')},
- {path:'/kpi',component:()=>import('@/views/KpiView.vue')},
  {path:'/guide',component:()=>import('@/views/GuideView.vue')},
  {path:'/meetings',component:()=>import('@/views/MeetingsView.vue')},
- {path:'/events',component:()=>import('@/views/EventsView.vue')},
  {path:'/breakfast',component:()=>import('@/views/BreakfastView.vue')},
  {path:'/login',component:()=>import('@/views/LoginView.vue'),meta:{hideNav:true}},
 ]})

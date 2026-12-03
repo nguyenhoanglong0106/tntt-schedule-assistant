@@ -120,3 +120,14 @@ describe('AI demo: câu hỏi không bị hiểu thành lệnh điểm danh', ()
     expect(r?.text).toContain('🛠️ Công tác Vệ sinh Nhà Giáo Lý')
   })
 })
+
+describe('AI demo: chỉ đường trong app', () => {
+  const ctx: any = { data: { branches: [], taskTypeBranchTimes: [], attendance: [], checkins: [], members: [], classes: [], schedules: [] }, profile: { role: 'SUPER_ADMIN', branchId: null }, today: '2026-12-04', events: [], marks: [] }
+  it('points to the merged pages', async () => {
+    const { demoAnswer } = await import('../src/services/aiDemoAnswers')
+    expect(demoAnswer('Xuất Excel ở đâu?', ctx)?.text).toContain('📊 Thống kê & báo cáo → tab 📥 Xuất Excel')
+    expect(demoAnswer('Điểm danh họp ở đâu?', ctx)?.text).toContain('tab 📁 Họp')
+    expect(demoAnswer('Bảng siêng năng ở đâu?', ctx)?.text).toContain('tab 🏆 Siêng năng')
+    expect(demoAnswer('Làm sao tạo lịch vệ sinh?', ctx)?.text).toContain('tab Công tác')
+  })
+})

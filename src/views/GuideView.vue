@@ -44,7 +44,7 @@ const tips=computed(():Tip[]=>{
   const mine=(branchId:string)=>p.role==='SUPER_ADMIN'||branchId===p.branchId
   const out:Tip[]=[]
   const toMark=pendingAttendance(d,p,todayISO()).length
-  if(toMark)out.push({icon:'📋',text:`Có ${toMark} công việc đã diễn ra nhưng chưa điểm danh.`,action:'Điểm danh',to:'/reminders'})
+  if(toMark)out.push({icon:'📋',text:`Có ${toMark} công việc đã diễn ra nhưng chưa điểm danh.`,action:'Điểm danh',to:'/attendance'})
   const toReview=pendingCheckins(d,p).reduce((n,x)=>n+x.checkins.length,0)
   if(toReview)out.push({icon:'🙋',text:`Có ${toReview} lượt thành viên tự check-in đang chờ bạn kiểm tra.`,action:'Duyệt',to:'/attendance'})
   if(isSecretary(p)&&d.schedules.some(s=>s.branchId===p.branchId&&hasPeople(s,d)&&checkinWindow(s,d,todayISO())==='open'))out.push({icon:'🙋',text:'Ngành có công việc hôm nay đang mở check-in. Ai đã tham gia hãy tự check-in.',action:'Check-in',to:'/checkin'})
@@ -63,18 +63,18 @@ const tips=computed(():Tip[]=>{
   }
   if(!pushOn)out.push({icon:'🔔',text:'Bạn chưa bật thông báo trên thiết bị này — sẽ không nhận được nhắc việc.',action:'Bật ngay',to:'/reminders'})
   const week=datesOfWeek(todayISO())
-  if(!isSecretary(p)&&!d.schedules.some(s=>s.taskCode!=='READING'&&week.includes(s.date)&&mine(s.branchId)))out.push({icon:'📋',text:'Tuần này chưa có lịch công tác. Bạn có thể sao chép từ tuần trước.',action:'Mở Công tác',to:'/tasks'})
+  if(!isSecretary(p)&&!d.schedules.some(s=>s.taskCode!=='READING'&&week.includes(s.date)&&mine(s.branchId)))out.push({icon:'📋',text:'Tuần này chưa có lịch phân công. Bạn có thể sao chép từ tuần trước.',action:'Mở Lịch',to:'/calendar'})
   if(p.role==='BRANCH_ADMIN'&&p.branchId){
     const month=todayISO().slice(0,7)
     const used=new Set(d.schedules.filter(s=>s.date.startsWith(month)).flatMap(s=>s.assignees.map(a=>a.memberId)))
     const idle=d.members.filter(m=>m.active&&m.branchId===p.branchId&&!used.has(m.id)).length
-    if(idle)out.push({icon:'📊',text:`${idle} thành viên của ngành chưa được phân công tháng này.`,action:'Thống kê',to:'/stats'})
+    if(idle)out.push({icon:'📊',text:`${idle} thành viên của ngành chưa được phân công tháng này.`,action:'Thống kê',to:'/reports?tab=phan-cong'})
   }
   if(p.role==='SUPER_ADMIN'){
     const thisMonth=todayISO().slice(0,7),day=Number(todayISO().slice(8,10))
     // The 1st-of-month report is most useful in the first week, e.g. to bring to the monthly meeting
     if(day<=7){const last=new Date(Date.UTC(Number(thisMonth.slice(0,4)),Number(thisMonth.slice(5,7))-2,1));const ym=`${last.getUTCFullYear()}-${String(last.getUTCMonth()+1).padStart(2,'0')}`
-      out.push({icon:'📊',text:`Báo cáo tháng ${last.getUTCMonth()+1}/${last.getUTCFullYear()} đã sẵn sàng để gửi Zalo hoặc đính kèm vào buổi họp.`,action:'Xem báo cáo',to:`/kpi?report=${ym}`})}
+      out.push({icon:'📊',text:`Báo cáo tháng ${last.getUTCMonth()+1}/${last.getUTCFullYear()} đã sẵn sàng để gửi Zalo hoặc đính kèm vào buổi họp.`,action:'Xem báo cáo',to:`/reports?tab=sieng-nang&report=${ym}`})}
     if(latestMeetingDate.value!==undefined&&!latestMeetingDate.value?.startsWith(thisMonth))out.push({icon:'📁',text:'Tháng này chưa có buổi họp. Tạo buổi họp để đăng tài liệu và AI tóm tắt cho các trưởng ngành.',action:'Tạo buổi họp',to:'/meetings'})
     const missing=d.taskTypes.filter(t=>t.code!=='READING').flatMap(t=>d.branches.filter(b=>!d.taskTypeBranchTimes.some(x=>x.taskTypeId===t.id&&x.branchId===b.id))).length
     if(missing)out.push({icon:'⏰',text:`Còn ${missing} cặp công việc – ngành chưa có giờ gợi ý mặc định.`,action:'Cài giờ',to:'/branch-times'})
@@ -85,81 +85,84 @@ const tips=computed(():Tip[]=>{
 type Section={icon:string;title:string;steps:string[];note?:string}
 const IPHONE='<b>iPhone:</b> mở web bằng Safari → Chia sẻ → <b>Thêm vào MH chính</b> (xem từng bước ở <b>Cá nhân → 📲 Cài app vào điện thoại</b>) → mở app từ biểu tượng đó rồi mới bật thông báo (iOS 16.4 trở lên).<br>Mỗi máy chỉ nhận thông báo của <b>tài khoản bật thông báo gần nhất</b> trên máy đó; đăng xuất là máy thôi nhận.'
 const aiSection=(superAdmin:boolean):Section=>({icon:'✨',title:'Hỏi AI & điểm danh nhanh',steps:[
-  'Bấm <b>✨ AI</b> giữa thanh dưới, chọn một <b>gợi ý nhanh</b> hoặc gõ câu tự nhiên (<i>“Chủ nhật này ai bán kem?”</i>).',
-  `<b>✅ Điểm danh nhanh</b>: bấm nút → <b>chọn buổi</b> công tác hoặc họp → nhập <b>người vắng</b> (<i>“An, Bình trễ, Chi có phép”</i>) hoặc bấm <b>✅ Đủ</b> → Xác nhận. ${superAdmin?'Cả Đoàn':'Ngành bạn'} mặc định có mặt.`,
-  ...(superAdmin?['<b>🛠️ Tạo công tác</b>: bấm nút → nhập <b>tên công tác</b> (hôm nay) → nhập <b>người vắng</b> (<i>“An, Bình trễ”</i>), gõ <i>“đủ”</i> nếu mọi người có mặt hoặc <i>“không”</i> để chỉ tạo. Nhiều ngày thì gõ: <i>“Tạo vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng 2”</i>.']:[]),
-  'AI luôn hiện <b>bản xem trước</b>; kiểm tra rồi bấm <b>Xác nhận</b> mới lưu.',
-  'AI còn trả lời lịch, siêng năng, ai nghỉ công tác nhiều, ăn sáng và <b>soạn tin</b> để 📋 Sao chép gửi Zalo. Báo quá tải thì đợi vài giây rồi bấm <b>🔄 Thử lại</b>.']})
-// Short, per-role guides; Ban điều hành can open the others to explain them, leaders the thư ký one
+  'Bấm <b>✨ AI</b> giữa thanh dưới, chọn một <b>gợi ý</b> hoặc gõ câu tự nhiên (<i>“Chủ nhật này ai bán kem?”</i>).',
+  `<b>✅ Điểm danh nhanh</b>: chọn buổi công tác hoặc họp → nhập <b>người vắng</b> (<i>“An, Bình trễ, Chi có phép”</i>) hoặc bấm <b>✅ Đủ</b> → Xác nhận. ${superAdmin?'Cả Đoàn':'Ngành bạn'} mặc định có mặt.`,
+  ...(superAdmin?['<b>🛠️ Tạo công tác</b>: nhập tên (hôm nay) → nhập người vắng, <i>“Đủ”</i> hoặc <i>“Chỉ tạo”</i>. Nhiều ngày thì gõ: <i>“Tạo vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng 2”</i>.']:[]),
+  'AI luôn hiện <b>bản xem trước</b>, bấm <b>Xác nhận</b> mới lưu. AI còn soạn tin để 📋 Sao chép gửi Zalo; báo quá tải thì đợi vài giây rồi <b>🔄 Thử lại</b>.',
+  'Quên chỗ nào? Hỏi AI: <i>“Xuất Excel ở đâu?”</i>, <i>“Điểm danh họp ở đâu?”</i>, AI chỉ đường.']})
+// Where everything is, by the bottom bar
+const mapSection=(role:Role):Section=>({icon:'🧭',title:'App có gì, ở đâu',steps:[
+  '<b>🏠 Trang chủ</b>: việc cần xử lý và lịch hôm nay.',
+  role==='BRANCH_SECRETARY'?'<b>📅 Lịch</b>: lịch tuần của ngành và các ngành khác, đọc sách, công tác của Đoàn (vd vệ sinh).':'<b>📅 Lịch</b>: lịch phân công tuần, ＋ Tạo lịch, 📋 Sao chép tuần trước, 🖼️ Xuất ảnh; công tác của Đoàn có nhãn <b>Cả Đoàn</b>.',
+  role==='BRANCH_SECRETARY'?'<b>🙋 Check-in</b>: báo mình đã tham gia công việc hôm nay.':'<b>📋 Điểm danh</b>: 3 tab <b>Phân công · Công tác · Họp</b>.',
+  role==='BRANCH_SECRETARY'?'<b>✨ AI</b>: hỏi lịch, nhờ soạn tin gửi nhóm.':'<b>✨ AI</b>: hỏi lịch, soạn tin, <b>✅ Điểm danh nhanh</b>'+(role==='SUPER_ADMIN'?', <b>🛠️ Tạo công tác</b>':'')+'.',
+  '<b>🔔 Nhắc việc</b>: bật thông báo điện thoại'+(role==='BRANCH_SECRETARY'?', lịch sắp tới.':', việc cần điểm danh, lịch sắp tới.'),
+  role==='SUPER_ADMIN'?'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 📁 Họp tháng, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê &amp; báo cáo (cả <b>Xuất Excel</b>), ⚙️ Cài đặt, 📦 Phiên bản.'
+    :role==='BRANCH_ADMIN'?'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 📁 Họp tháng, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê &amp; báo cáo (cả <b>Xuất Excel</b>), 📦 Phiên bản.'
+    :'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê, 📦 Phiên bản.']})
+const ATTENDANCE_NOTE='<b>Điểm siêng năng</b> (lịch phân công): ✅ Có mặt +10 · 🔄 Làm thay +12 · ⏰ Trễ +5 · 🟡 Có phép 0 · ❌ Vắng −5. Nghỉ <b>từ 3 buổi công tác</b> trong tháng (vắng hoặc có phép) bị cảnh báo ⚠️.'
+// Short, per-role guides following the bottom bar (Trang chủ · Lịch · Điểm danh · AI · Nhắc việc · Cá nhân);
+// Ban điều hành can open the others to explain them, leaders the thư ký one
 const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
-  SUPER_ADMIN:{label:'Ban điều hành',summary:'🔑 Toàn quyền: lịch, công tác của Đoàn và điểm danh mọi ngành, cài đặt, tài khoản, họp tháng, ăn sáng.',sections:[
+  SUPER_ADMIN:{label:'Ban điều hành',summary:'🔑 Toàn quyền: lịch và điểm danh mọi ngành, công tác của Đoàn, họp tháng, ăn sáng, cài đặt và tài khoản.',sections:[
+    mapSection('SUPER_ADMIN'),
     {icon:'🚀',title:'Bắt đầu',steps:[
-      '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b> trên từng máy.',
-      'Cài sẵn <b>⏰ Giờ mặc định Ngành</b> và <b>📖 Vòng đọc sách</b> (trong Cá nhân).',
-      'Tạo tài khoản ở <b>Cá nhân → ➕ Tạo tài khoản ngành</b>: <b>Admin ngành</b> cho trưởng ngành, <b>Thư ký ngành</b> để thành viên xem lịch.'],note:IPHONE},
-    {icon:'🗓️',title:'Lịch & công tác',steps:[
-      '<b>Công tác → ＋ Tạo lịch</b>: chọn ngành, công việc, ngày giờ, người phụ trách (không chọn = cả ngành), mốc nhắc.',
-      'Bấm vào một lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b> cho nhanh.',
-      '<b>Lịch → 🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.']},
-    {icon:'✅',title:'Điểm danh & siêng năng',steps:[
-      'Điểm danh được <b>mọi ngành</b> ở <b>Nhắc việc</b> hoặc <b>Cá nhân → Điểm danh</b> (có điểm danh bù buổi cũ và <b>🙋 duyệt check-in</b> thành viên tự báo).',
-      '<b>🏆 Bảng siêng năng</b>: xếp hạng theo tháng / năm học; <b>📊 Báo cáo tháng</b> nhắc lúc 8:00 ngày 1.',
-      '<b>Thống kê phân công → 📊 Xuất Excel cả năm</b> để lưu trữ.'],
-     note:'<b>Điểm:</b> ✅ Có mặt +10 · 🔄 Làm thay +12 · ⏰ Trễ +5 · 🟡 Có phép 0 · ❌ Vắng −5.'},
-    {icon:'🛠️',title:'Công tác của Đoàn & vệ sinh',steps:[
-      '<b>Cá nhân → 🛠️ Điểm danh công tác → ＋ Tạo buổi công tác</b>: chọn <b>📅 Một ngày</b>, <b>🗓️ Nhiều ngày</b> hoặc <b>🔁 Hằng tuần</b> (vd Vệ sinh Nhà Giáo Lý mỗi CN); bấm vào ngày để bỏ ngày nghỉ.',
-      'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b> một lần cho cả các ngành. Trưởng ngành cũng điểm danh giúp được ngành mình.',
-      'Ai nghỉ (vắng hoặc có phép) <b>từ 3 buổi công tác trong tháng</b> có cảnh báo ⚠️ ở Trang chủ và trang công tác.',
-      '<b>📊 Xuất Excel</b>: năm nay, năm học, tháng này hoặc tự chọn ngày (theo ngành, theo người, cảnh báo nghỉ).']},
+      '<b>🔔 Nhắc việc</b> → bật <b>Thông báo điện thoại</b> trên từng máy.',
+      '<b>Cá nhân → ⚙️ Cài đặt</b>: công việc &amp; giờ mặc định, vòng đọc sách, tạo tài khoản ngành (<b>Admin ngành</b> cho trưởng ngành, <b>Thư ký ngành</b> để thành viên xem lịch). Mật khẩu thư ký hiện cho trưởng ngành đó, nên <b>đừng dùng mật khẩu cá nhân</b>.'],note:IPHONE},
+    {icon:'📅',title:'Lịch phân công',steps:[
+      '<b>📅 Lịch → ＋ Tạo lịch</b>: chọn ngành, công việc, ngày giờ, người phụ trách (không chọn = cả ngành), mốc nhắc.',
+      'Bấm vào một lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b> cho nhanh; <b>🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.',
+      'Công tác của Đoàn (vd vệ sinh) hiện trong Lịch với nhãn <b>Cả Đoàn</b>.']},
+    {icon:'📋',title:'Điểm danh',steps:[
+      '<b>📋 Điểm danh</b> (thanh dưới) có 3 tab: <b>Phân công</b> (lịch các ngành, duyệt 🙋 check-in, điểm danh bù) · <b>Công tác</b> · <b>Họp</b>.',
+      'Tab <b>Công tác → ＋ Tạo buổi công tác</b>: <b>📅 Một ngày</b>, <b>🗓️ Nhiều ngày</b> hoặc <b>🔁 Hằng tuần</b> (vd vệ sinh mỗi CN); bấm vào ngày để bỏ ngày nghỉ.',
+      'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b>. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.'],
+     note:ATTENDANCE_NOTE},
+    {icon:'📊',title:'Thống kê & báo cáo',steps:[
+      '<b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>: <b>🏆 Siêng năng</b> (xếp hạng, 📊 báo cáo tháng nhắc lúc 8:00 ngày 1) · <b>📊 Phân công</b> · <b>📥 Xuất Excel</b>.',
+      'Mọi file Excel ở một chỗ: phân công &amp; siêng năng cả năm, điểm danh công tác, điểm danh họp (năm, năm học, tháng hoặc tự chọn ngày).']},
     {icon:'📁',title:'Họp tháng',steps:[
-      '<b>📁 Họp tháng → ＋ Tạo buổi họp</b> → <b>📷 Chụp ảnh</b> / <b>📎 Thêm file</b>.',
+      '<b>Cá nhân → 📁 Họp tháng → ＋ Tạo buổi họp</b> → <b>📷 Chụp ảnh</b> / <b>📎 Thêm file</b>.',
       '<b>✨ Tóm tắt bằng AI</b> rồi <b>🔔 Báo cho các trưởng ngành</b>; xem ai đã xem, ai chưa.',
-      'Mở buổi họp → <b>📋 Điểm danh buổi họp</b> theo ngành; <b>📊 Báo cáo Excel điểm danh họp</b> ở đầu trang.']},
+      'Điểm danh họp: mở buổi họp → <b>📋 Điểm danh buổi họp</b>, hoặc <b>📋 Điểm danh → Họp</b>.']},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Lập <b>🍽️ Thực đơn</b> (thêm, sửa, ẩn món); các ngành chọn tới <b>23:59 thứ 6</b>.',
-      '<b>7:00 thứ 7</b> nhận kết quả → <b>✅ Chốt món & báo mọi người</b> rồi đặt đồ ăn.',
-      'Ngành nhờ thì <b>chọn hộ</b>; lễ, trại thì bấm <b>😴 Tuần này nghỉ</b>.'],
+      '<b>7:00 thứ 7</b> nhận kết quả → <b>✅ Chốt món &amp; báo mọi người</b> rồi đặt đồ ăn. Ngành nhờ thì <b>chọn hộ</b>; lễ, trại thì <b>😴 Tuần này nghỉ</b>.'],
      note:'Xếp hạng theo % ngành chọn, bằng nhau thì so điểm ưu tiên (① 3, ② 2, ③ 1), rồi món lâu chưa ăn.'},
-    {icon:'⚙️',title:'Cài đặt',steps:[
-      '<b>⏰ Giờ mặc định Ngành</b>: thêm / sửa / xóa công việc và giờ, ngày cố định của từng ngành.',
-      '<b>📖 Vòng đọc sách</b>: tuần bắt đầu và ngành đọc đầu tiên.',
-      'Mật khẩu thư ký ngành hiện ở trang này cho trưởng ngành ngành đó, nên <b>đừng dùng mật khẩu cá nhân</b>.']},
     aiSection(true)]},
-  BRANCH_ADMIN:{label:'Trưởng ngành',summary:'🔑 Tạo / sửa lịch và điểm danh ngành mình (cả công tác và họp của Đoàn), chọn món ăn sáng; xem lịch mọi ngành và tài liệu họp.',sections:[
+  BRANCH_ADMIN:{label:'Trưởng ngành',summary:'🔑 Lịch và điểm danh ngành mình (cả công tác và họp của Đoàn), chọn món ăn sáng; xem lịch mọi ngành và tài liệu họp.',sections:[
+    mapSection('BRANCH_ADMIN'),
     {icon:'🚀',title:'Bắt đầu',steps:[
-      '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b>.',
+      '<b>🔔 Nhắc việc</b> → bật <b>Thông báo điện thoại</b>.',
       'Gửi tài khoản thư ký cho thành viên: mục <b>👀 Tài khoản thư ký ngành</b> phía trên → <b>📋 Sao chép tin gửi thành viên</b> → dán vào nhóm Zalo ngành.',
-      'Giúp thành viên cài app: <b>Cá nhân → 🔳 Mã QR tải app cho thành viên</b> → cho thành viên quét bằng Camera, hoặc bấm <b>📤 Gửi ảnh QR</b> vào nhóm Zalo.'],note:IPHONE},
-    {icon:'🗓️',title:'Lịch công tác & đọc sách',steps:[
-      '<b>Công tác → ＋ Tạo lịch</b>: giờ điền sẵn, chọn người hoặc lớp (không chọn = cả ngành), chọn mốc nhắc.',
-      'Bấm vào lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b> cho nhanh.',
-      'Tuần ngành mình đọc sách: tab <b>Lịch</b> → bấm ô <b>📖 Đọc sách</b> để nhập người đọc.',
-      '<b>Lịch → 🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.']},
-    {icon:'✅',title:'Điểm danh',steps:[
-      'Xong việc → <b>Nhắc việc → Điểm danh</b>: mặc định có mặt, chỉ đổi người trễ / vắng, thêm người làm thay → <b>Lưu</b>.',
-      'Thành viên có thể <b>tự check-in</b> qua tài khoản thư ký. <b>Cá nhân → Điểm danh</b> → mục <b>🙋 Chờ duyệt check-in</b> → <b>Duyệt</b>: người đã check-in có nhãn 🙋, sửa nếu cần rồi Lưu. Ai check-in nhầm hoặc sai sự thật thì bấm <b>🗑</b> (hoặc chọn Vắng). Bật thông báo để được báo khi có người check-in.',
-      'Quên thì <b>21:00</b> app nhắc; sửa hoặc điểm danh bù ở <b>Cá nhân → Điểm danh</b>. Mất sóng vẫn lưu được.']},
+      'Giúp thành viên cài app: <b>Cá nhân → 🔳 Mã QR tải app</b> → cho quét bằng Camera, hoặc <b>📤 Gửi ảnh QR</b> vào nhóm Zalo.'],note:IPHONE},
+    {icon:'📅',title:'Lịch phân công & đọc sách',steps:[
+      '<b>📅 Lịch → ＋ Tạo lịch</b>: giờ điền sẵn, chọn người hoặc lớp (không chọn = cả ngành), chọn mốc nhắc.',
+      'Bấm vào lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b>; <b>🖼️ Xuất ảnh</b> gửi Zalo.',
+      'Tuần ngành mình đọc sách: bấm ô <b>📖 Đọc sách</b> trong Lịch để nhập người đọc.']},
+    {icon:'📋',title:'Điểm danh',steps:[
+      '<b>📋 Điểm danh</b> (thanh dưới): tab <b>Phân công</b> cho lịch ngành mình, <b>Công tác</b> và <b>Họp</b> của Đoàn (bạn điểm danh giúp ngành mình). Mặc định có mặt, chỉ đổi người trễ / vắng → <b>Lưu</b>.',
+      'Thành viên <b>tự check-in</b> qua tài khoản thư ký → tab Phân công → <b>🙋 Chờ duyệt check-in</b>: sửa nếu cần rồi Lưu; check-in sai thì bấm <b>🗑</b>.',
+      'Quên thì <b>21:00</b> app nhắc; điểm danh bù trong tab Phân công. Mất sóng vẫn lưu được. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.'],
+     note:ATTENDANCE_NOTE},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Chọn <b>2–3 món</b> theo thứ tự thích nhất và nhập <b>số người ăn</b> trước <b>23:59 thứ 6</b>.',
       'Chưa chọn thì được nhắc lúc 19:00 (T2–T5) và 8:00 thứ 6; Ban điều hành chốt món sẽ báo cho bạn.']},
-    {icon:'🛠️',title:'Công tác của Đoàn & họp',steps:[
-      'Ban điều hành tạo các buổi công tác (vd <b>vệ sinh Nhà Giáo Lý</b> mỗi Chủ nhật). Bạn vào <b>Cá nhân → 🛠️ Điểm danh công tác</b>, bấm vào buổi → điểm danh giúp <b>ngành mình</b> (mặc định có mặt) → <b>Lưu</b>.',
-      'Điểm danh họp: <b>📁 Họp tháng</b> → mở buổi họp → <b>📋 Điểm danh buổi họp</b>.',
-      'Thành viên nghỉ <b>từ 3 buổi công tác trong tháng</b> có cảnh báo ⚠️ ở Trang chủ để bạn hỏi han.']},
-    {icon:'📁',title:'Họp tháng & siêng năng',steps:[
-      '<b>📁 Họp tháng</b>: xem tài liệu, ảnh biên bản và tóm tắt AI khi được báo.',
-      '<b>🏆 Bảng siêng năng</b> và <b>📊 Thống kê phân công</b> để khen thưởng và chia việc đều.']},
+    {icon:'📁',title:'Họp tháng & thống kê',steps:[
+      '<b>Cá nhân → 📁 Họp tháng</b>: xem tài liệu, ảnh biên bản và tóm tắt AI khi được báo.',
+      '<b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>: siêng năng, phân công, xuất Excel để khen thưởng và chia việc đều.']},
     aiSection(false)]},
   BRANCH_SECRETARY:{label:'Thư ký',summary:'👀 Xem lịch, nhận thông báo của ngành và tự check-in khi đã tham gia; tài khoản dùng chung cho thành viên.',sections:[
+    mapSection('BRANCH_SECRETARY'),
     {icon:'🚀',title:'Bắt đầu',steps:[
       'Đăng nhập trên điện thoại của mình (nhiều máy cùng lúc được).',
-      '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b> để nhận nhắc lịch của ngành.'],note:IPHONE},
+      '<b>🔔 Nhắc việc</b> → bật <b>Thông báo điện thoại</b> để nhận nhắc lịch của ngành.'],note:IPHONE},
     {icon:'📅',title:'Xem lịch',steps:[
-      'Tab <b>Lịch</b> (có đọc sách) và <b>Công tác</b>: mặc định ngành mình, bấm <b>Cả Đoàn</b> để xem các ngành khác.',
+      '<b>📅 Lịch</b>: lịch tuần của ngành (có đọc sách), bấm <b>Cả Đoàn</b> để xem các ngành khác; công tác của Đoàn (vd vệ sinh) có nhãn <b>Cả Đoàn</b>.',
       '<b>Trang chủ</b>: lịch hôm nay; <b>Nhắc việc</b>: lịch sắp tới.',
-      '<b>Cá nhân</b>: thành viên, bảng siêng năng, món ăn sáng Chủ nhật.']},
+      '<b>Cá nhân</b>: thành viên, thống kê siêng năng, món ăn sáng Chủ nhật.']},
     {icon:'🙋',title:'Check-in đã tham gia',steps:[
-      'Làm xong công việc hôm nay → <b>Trang chủ → Check-in</b> (hoặc <b>Cá nhân → 🙋 Check-in</b>).',
+      'Làm xong công việc hôm nay → <b>🙋 Check-in</b> (thanh dưới).',
       'Chọn công việc, tìm <b>tên mình</b> → <b>Tôi đã tham gia</b> → xác nhận. Đến làm thay thì chọn tên ở mục <b>🔄 Tôi đến làm thay</b>.',
       'Mở <b>1 tiếng trước giờ bắt đầu</b> tới hết ngày. Trưởng ngành kiểm tra rồi mới tính điểm siêng năng.'],
      note:'Chỉ check-in cho <b>chính mình</b>. Bấm nhầm tên thì bấm <b>↩ Hủy</b> trong 10 phút (chỉ trên máy đã check-in). Check-in không đúng sự thật sẽ bị trưởng ngành xóa.'},

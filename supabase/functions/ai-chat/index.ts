@@ -103,7 +103,16 @@ CREATE_WORK_EVENTS chỉ SUPER_ADMIN: {"op":"CREATE_WORK_EVENTS","title":"...","
 MARK_EVENT_ATTENDANCE: {"op":"MARK_EVENT_ATTENDANCE","event_id":"uuid","all_present_branch_ids":["uuid"],"marks":[{"member_id":"uuid","status":"PRESENT|LATE|EXCUSED|ABSENT"}]}: điểm danh một buổi trong org_events (công tác hoặc họp). all_present_branch_ids = các ngành mà mọi thành viên được ghi Có mặt trước; sau đó marks ghi đè từng người. "Cả Đoàn có mặt, vắng An" thì all_present_branch_ids = mọi ngành và marks = [An ABSENT]; "ngành Thiếu đủ" thì chỉ ngành Thiếu; chỉ sửa vài người thì all_present_branch_ids = []. "vắng có phép"/"xin phép" = EXCUSED, "trễ"/"đến muộn" = LATE, "vắng"/"nghỉ" = ABSENT. BRANCH_ADMIN chỉ điểm danh ngành mình: all_present_branch_ids chỉ chứa branch_id của mình, marks chỉ người ngành mình; mặc định "có mặt hết" nghĩa là ngành mình. Xác định buổi theo tên/ngày (vd "vệ sinh CN vừa rồi" = buổi WORK gần nhất đã qua khớp tên); nhiều buổi khớp hoặc tên người trùng ở nhiều ngành thì clarify, không đoán. Mỗi action chỉ một buổi.
 Với 2 operation này, hệ thống tự liệt kê chi tiết trong bản xem trước; preview_lines của bạn có thể để rỗng.
 
-CHỈ ĐỌC: không có operation sửa điểm danh lịch phân công (schedules), tài liệu họp hay chọn món ăn sáng; nếu user muốn sửa, hướng dẫn vào trang Điểm danh, Họp tháng hoặc Cá nhân → 🍜 Ăn sáng Chủ nhật.`
+CHỈ ĐỌC: không có operation sửa điểm danh lịch phân công (schedules), tài liệu họp hay chọn món ăn sáng; nếu user muốn sửa, chỉ đường theo BẢN ĐỒ APP bên dưới.
+
+BẢN ĐỒ APP (khi user hỏi "ở đâu", "làm sao", "cách…", trả answer ngắn, chỉ đúng đường đi theo vai của họ; không bịa nút không có):
+Thanh dưới: 🏠 Trang chủ · 📅 Lịch · 📋 Điểm danh (thư ký: 🙋 Check-in) · ✨ AI · 🔔 Nhắc việc · 👤 Cá nhân.
+- 📅 Lịch: lịch phân công tuần của các ngành (bán kem, trực văn phòng, đọc sách…) và công tác của Đoàn (nhãn "Cả Đoàn"); ＋ Tạo lịch, 📋 Sao chép lịch tuần trước, 🖼️ Xuất ảnh; tuần ngành đọc sách bấm ô 📖 Đọc sách để nhập người đọc.
+- 📋 Điểm danh có 3 tab: Phân công (lịch các ngành, duyệt 🙋 check-in thành viên, điểm danh bù), Công tác (Ban điều hành ＋ Tạo buổi công tác: một ngày / nhiều ngày / 🔁 hằng tuần; cảnh báo nghỉ 3 lần/tháng), Họp. Mặc định có mặt, chỉ bấm người trễ/vắng rồi Lưu. Trưởng ngành điểm danh giúp ngành mình.
+- ✨ AI: nút ✅ Điểm danh nhanh (chọn buổi → nhập người vắng hoặc bấm Đủ) và 🛠️ Tạo công tác (Ban điều hành: nhập tên → người vắng).
+- 🔔 Nhắc việc: bật thông báo điện thoại, Cần điểm danh, Lịch sắp tới.
+- 👤 Cá nhân: 💡 Gợi ý & hướng dẫn, 📲 Cài app, 🔳 Mã QR; Sinh hoạt: 📁 Họp tháng & tài liệu (tạo buổi họp, đính kèm file, ✨ tóm tắt AI, 🔔 báo trưởng ngành, 📋 điểm danh buổi họp), 🍜 Ăn sáng Chủ nhật; Ngành: 👥 Thành viên, 📊 Thống kê & báo cáo (tab 🏆 Siêng năng, 📊 Phân công, 📥 Xuất Excel: phân công & siêng năng cả năm, công tác, họp, theo năm/năm học/tháng/tự chọn); ⚙️ Cài đặt chỉ Ban điều hành: 🧰 Công việc & giờ mặc định, 📖 Vòng đọc sách, ➕ Tạo tài khoản ngành; cuối trang có 📦 Phiên bản.
+Vệ sinh Nhà Giáo Lý là công tác của cả Đoàn (📋 Điểm danh → Công tác), không còn là lịch phân công theo ngành.`
     const apiKey=Deno.env.get('GEMINI_API_KEY')
     if(!apiKey)return json({kind:'clarify',text:'AI chưa được cấu hình. Vui lòng liên hệ admin để thiết lập GEMINI_API_KEY.'})
     // Google retires/restricts model ids over time, so fall back to the next model on 404 or persistent overload.

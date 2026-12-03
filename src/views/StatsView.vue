@@ -3,9 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useApp } from '@/composables/useApp'
 import { addMonths, monthLabel, todayISO } from '@/utils/date'
-import { exportYearExcel, exportYears } from '@/utils/exportExcel'
 import { homeBranch } from '@/utils/roles'
 
+// Shown alone, or as a tab of a hub page (📋 Điểm danh / 📊 Thống kê & báo cáo) that has its own heading
+const props=withDefaults(defineProps<{embedded?:boolean}>(),{embedded:false})
 const router=useRouter();const {state,refresh}=useApp()
 const month=ref(todayISO().slice(0,7))
 // Everyone may view every branch ("xem chung"); branch admins start on their own branch.
@@ -13,8 +14,6 @@ const ownBranch=()=>homeBranch(state.profile)
 const branchId=ref<string|null>(ownBranch())
 onMounted(async()=>{await refresh();branchId.value??=ownBranch()})
 const taskId=ref<string|null>(null)
-const years=computed(()=>state.data?exportYears(state.data,todayISO()):[]);const exportYear=ref(todayISO().slice(0,4));const exporting=ref(false)
-async function doExport(){if(!state.data||exporting.value)return;exporting.value=true;try{await exportYearExcel(state.data,exportYear.value)}catch(e:any){alert(e?.message??'Không xuất được file Excel')}finally{exporting.value=false}}
 
 const inScope=computed(()=>state.data?.schedules.filter(s=>s.date.startsWith(month.value)&&s.status!=='CANCELLED'&&(!branchId.value||s.branchId===branchId.value)&&(!taskId.value||s.taskTypeId===taskId.value))??[])
 
@@ -37,9 +36,8 @@ const idle=computed(()=>{
   return state.data.members.filter(m=>m.active&&m.branchId===branchId.value&&!used.has(`M:${m.id}`)).map(m=>m.fullName).sort((a,b)=>a.localeCompare(b))
 })
 </script>
-<template><div class="page" v-if="state.data&&state.profile">
-<div class="page-head"><div><div class="eyebrow">THỐNG KÊ</div><h1>Phân công</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<div class="export"><select v-model="exportYear"><option v-for="y in years" :key="y" :value="y">Năm {{y}}</option></select><button :disabled="exporting" @click="doExport">{{exporting?'Đang tạo…':'📊 Xuất Excel'}}</button></div>
+<template><div :class="{page:!props.embedded}" v-if="state.data&&state.profile">
+<div v-if="!props.embedded" class="page-head"><div><div class="eyebrow">THỐNG KÊ</div><h1>Phân công</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
 <div class="month-switch"><button @click="month=addMonths(`${month}-01`,-1).slice(0,7)">‹</button><strong>{{monthLabel(`${month}-01`)}}</strong><button @click="month=addMonths(`${month}-01`,1).slice(0,7)">›</button></div>
 <div class="chips"><button :class="{on:!branchId}" @click="branchId=null">Tất cả ngành</button><button v-for="b in state.data.branches" :key="b.id" :class="{on:branchId===b.id}" :style="{'--c':b.colorHex}" @click="branchId=b.id">{{b.name}}</button></div>
 <div class="chips"><button :class="{on:!taskId}" @click="taskId=null">Mọi công việc</button><button v-for="t in state.data.taskTypes" :key="t.id" :class="{on:taskId===t.id}" @click="taskId=t.id">{{t.icon}} {{t.name}}</button></div>

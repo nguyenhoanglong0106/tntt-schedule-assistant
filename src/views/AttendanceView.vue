@@ -8,6 +8,8 @@ import type { Schedule } from '@/types'
 import { addDays, todayISO, weekdayLabel } from '@/utils/date'
 import { deleteCheckin } from '@/services/dataService'
 import { canMark, hasPeople, hasStarted, pendingAttendance, pendingCheckins, STATUS_META, timeOf, vnTime } from '@/utils/kpi'
+// Shown alone, or as a tab of a hub page (📋 Điểm danh / 📊 Thống kê & báo cáo) that has its own heading
+const props=withDefaults(defineProps<{embedded?:boolean}>(),{embedded:false})
 const router=useRouter();const {state,refresh,readOnly}=useApp();const today=todayISO()
 // Thư ký ngành cannot mark attendance; it checks members in instead
 onMounted(async()=>{await refresh();if(readOnly.value)router.replace('/checkin')})
@@ -45,9 +47,9 @@ const isMarked=(s:Schedule)=>!!state.data?.attendance.some(a=>a.scheduleId===s.i
 const onDate=computed(()=>!state.data||!state.profile||!pickDate.value?[]:state.data.schedules.filter(s=>s.date===pickDate.value&&s.status!=='CANCELLED'&&hasPeople(s,state.data!)&&canMark(s,state.profile!)&&hasStarted(s,state.data!)).sort((a,b)=>(timeOf(a,state.data!)??'').localeCompare(timeOf(b,state.data!)??'')))
 async function saved(){open.value=null;await refresh()}
 </script>
-<template><div class="page" v-if="state.data&&state.profile">
-<div class="page-head"><div><div class="eyebrow">ĐÁNH GIÁ</div><h1>📋 Điểm danh</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<button class="kpi-link" @click="router.push('/kpi')"><span>🏆 Xem Bảng siêng năng</span><b>›</b></button>
+<template><div :class="{page:!props.embedded}" v-if="state.data&&state.profile">
+<div v-if="!props.embedded" class="page-head"><div><div class="eyebrow">ĐÁNH GIÁ</div><h1>📋 Điểm danh</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
+<button class="kpi-link" @click="router.push('/reports?tab=sieng-nang')"><span>🏆 Xem Bảng siêng năng</span><b>›</b></button>
 <template v-if="toReview.length">
 <h2>🙋 Chờ duyệt check-in <span class="count-badge violet">{{toReview.reduce((n,x)=>n+x.checkins.length,0)}}</span></h2>
 <p class="note">Thành viên tự báo đã tham gia qua tài khoản thư ký, <b>chưa được tính điểm</b>. Bấm <b>Duyệt</b> để mở điểm danh: người đã check-in có nhãn 🙋, sửa nếu cần rồi Lưu. Ai check-in nhầm hoặc sai sự thật thì bấm 🗑 để xóa.</p>

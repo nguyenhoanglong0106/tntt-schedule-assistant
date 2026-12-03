@@ -246,10 +246,6 @@ export function setDemoProfile(profile:Profile){localStorage.setItem(DEMO_PROFIL
 
 export async function markNotificationRead(id:string):Promise<void>{ if(!isSupabaseConfigured||!supabase)return; const{error}=await supabase.from('notifications').update({read_at:new Date().toISOString()}).eq('id',id);if(error)throw error }
 
-export async function getActivityLogs(limit=100):Promise<any[]>{
-  if(!isSupabaseConfigured||!supabase)return []
-  const{data,error}=await supabase.from('activity_logs').select('id,actor_user_id,branch_id,action,entity_type,entity_id,before_data,after_data,source,created_at').order('created_at',{ascending:false}).limit(limit);if(error)throw error;return data??[]
-}
 
 export async function copyWeek(sourceWeekStart:string,targetWeekStart:string,branchId:string|null):Promise<number>{
   const data=await loadAppData();const srcEnd=new Date(new Date(`${sourceWeekStart}T12:00:00+07:00`).getTime()+6*86400000).toISOString().slice(0,10)

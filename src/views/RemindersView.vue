@@ -28,10 +28,11 @@ function initialPushState():PushState{
 }
 const pushState=ref<PushState>(initialPushState());const pushBusy=ref(false);const pushError=ref('');const showInstall=ref(false)
 const {state,refresh,readOnly}=useApp();const router=useRouter()
-// Công tác and meetings of the Đoàn (leaders and Ban điều hành; the thư ký login cannot read them). Quietly skipped offline.
+// Công tác and meetings of the Đoàn (the thư ký login sees only the công tác). Quietly skipped offline.
 const orgEvents=ref<OrgEvent[]>([]);const orgMarks=ref<EventMark[]>([])
 onMounted(()=>{
-  refresh().then(()=>{if(state.profile&&!readOnly.value)listEvents().then(r=>{orgEvents.value=r.events;orgMarks.value=r.marks}).catch(()=>undefined)})
+  // The thư ký login sees the Đoàn's công tác (not meetings or attendance), so it is loaded for everyone
+  refresh().then(()=>{if(state.profile)listEvents().then(r=>{orgEvents.value=r.events;orgMarks.value=r.marks}).catch(()=>undefined)})
   // keep the server copy of this device's token fresh; only surface a change if it actually fails
   if(pushState.value==='on')registerPushSubscription().then(ok=>{if(!ok){pushState.value=initialPushState()==='blocked'?'blocked':'off';writeFlag(false)}})
 })
@@ -72,7 +73,7 @@ const eventTodo=computed(()=>{
     .filter(e=>{const own=orgMarks.value.filter(m=>m.eventId===e.id);return mine?!own.some(m=>m.branchId===mine):!own.length})
     .sort((a,b)=>b.date.localeCompare(a.date))
 })
-const openEvent=(e:OrgEvent)=>router.push(e.kind==='MEETING'?(e.meetingId?`/meetings?open=${e.meetingId}`:'/meetings'):`/events?open=${e.id}`)
+const openEvent=(e:OrgEvent)=>router.push(`/attendance?tab=${e.kind==='MEETING'?'hop':'cong-tac'}&open=${e.id}`)
 const eventWhen=(e:OrgEvent)=>e.date===todayISO()?'Hôm nay':formatDate(e.date)
 const WEEKDAYS=['Chủ nhật','Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7']
 const dayHeading=(d:string)=>`${d===todayISO()?'Hôm nay':d===addDays(todayISO(),1)?'Ngày mai':WEEKDAYS[new Date(`${d}T12:00:00+07:00`).getDay()]} · ${formatDate(d)}`

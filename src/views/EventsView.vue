@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import EventAttendanceSheet from '@/components/EventAttendanceSheet.vue'
-import EventExportPanel from '@/components/EventExportPanel.vue'
 import { useApp } from '@/composables/useApp'
 import { isNetworkError } from '@/services/attendanceOutbox'
 import { createEvents, deleteEvent, listEvents, saveEvent } from '@/services/eventService'
@@ -10,16 +9,18 @@ import type { EventMark, OrgEvent } from '@/types'
 import { addDays, addMonths, todayISO, weekdayLabel } from '@/utils/date'
 import { ABSENCE_LIMIT, absenceWarnings, datesBetween, MAX_EVENT_DAYS, MAX_WEEKLY_DAYS, rate, tally, weeklyDates } from '@/utils/eventReport'
 import { canEditBranch, homeBranch, textOn } from '@/utils/roles'
-// Công tác only; meeting attendance lives with the meeting in Họp tháng & tài liệu
+// One tab of 📋 Điểm danh: the Đoàn's công tác (created here) or its meetings (created in Họp tháng, marked here or there)
+const props=withDefaults(defineProps<{kind?:'WORK'|'MEETING';embedded?:boolean}>(),{kind:'WORK',embedded:false})
+const isWork=props.kind==='WORK'
 const router=useRouter();const route=useRoute();const {state,refresh,isSuper,readOnly}=useApp();const today=todayISO()
 const events=ref<OrgEvent[]>([]);const marks=ref<EventMark[]>([]);const loading=ref(true);const loadError=ref('');const toast=ref('')
 async function load(){
   loading.value=true;loadError.value=''
   try{
-    const r=await listEvents();events.value=r.events.filter(e=>e.kind==='WORK')
+    const r=await listEvents();events.value=r.events.filter(e=>e.kind===props.kind)
     const ids=new Set(events.value.map(e=>e.id));marks.value=r.marks.filter(m=>ids.has(m.eventId))
   }
-  catch(e:any){loadError.value=isNetworkError(e)?'Không có mạng. Cần có mạng để xem điểm danh công tác.':(e?.message??'Không tải được danh sách')}
+  catch(e:any){loadError.value=isNetworkError(e)?`Không có mạng. Cần có mạng để xem điểm danh ${isWork?'công tác':'họp'}.`:(e?.message??'Không tải được danh sách')}
   finally{loading.value=false}
 }
 onMounted(async()=>{
@@ -27,7 +28,7 @@ onMounted(async()=>{
   // Ban điều hành and branch leaders only, not the shared thư ký ngành login
   if(readOnly.value){router.replace('/profile');return}
   await load()
-  // Opened from Nhắc việc ("Cần điểm danh"): straight to that công tác
+  // Opened from Nhắc việc ("Cần điểm danh"): straight to that buổi
   if(typeof route.query.open==='string'&&events.value.some(e=>e.id===route.query.open))openId.value=route.query.open
 })
 function say(msg:string){toast.value=msg;setTimeout(()=>{if(toast.value===msg)toast.value=''},3500)}
@@ -107,14 +108,13 @@ async function remove(e:OrgEvent){
 async function onSaved(){openId.value=null;await load();say('Đã lưu điểm danh')}
 
 </script>
-<template><div class="page">
-<div class="page-head"><div><div class="eyebrow">BAN ĐIỀU HÀNH</div><h1>🛠️ Điểm danh công tác</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<p class="note">ℹ️ <template v-if="isSuper">Tạo buổi <b>công tác</b> (một hoặc nhiều ngày), rồi điểm danh từng người theo ngành. Cuối năm (hoặc bất kỳ khoảng thời gian nào) bấm <b>Xuất Excel</b> để có báo cáo. Điểm danh <b>họp</b> nằm trong 📁 Họp tháng &amp; tài liệu.</template><template v-else>Ban điều hành tạo các buổi công tác. Bạn bấm vào một buổi để <b>điểm danh giúp ngành mình</b> và xem các ngành khác.</template></p>
-<button v-if="isSuper" class="primary-btn add" @click="newEvent">＋ Tạo buổi công tác</button>
+<template><div :class="{page:!embedded}">
+<div v-if="!embedded" class="page-head"><div><div class="eyebrow">ĐIỂM DANH</div><h1>{{isWork?'🛠️ Công tác':'📁 Họp'}}</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
+<p class="note">ℹ️ <template v-if="!isWork">Buổi họp tạo ở <b>📁 Họp tháng</b> (cùng tài liệu). Bấm vào một buổi để {{isSuper?'điểm danh theo ngành':'điểm danh giúp ngành mình'}}.</template><template v-else-if="isSuper">Tạo buổi <b>công tác</b> của Đoàn (một ngày, nhiều ngày hoặc hằng tuần như vệ sinh), rồi điểm danh từng người theo ngành.</template><template v-else>Ban điều hành tạo các buổi công tác. Bạn bấm vào một buổi để <b>điểm danh giúp ngành mình</b> và xem các ngành khác.</template> Xuất Excel ở <b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>.</p>
+<button v-if="isSuper&&isWork" class="primary-btn add" @click="newEvent">＋ Tạo buổi công tác</button>
+<button v-if="isSuper&&!isWork" class="primary-btn add" @click="router.push('/meetings')">📁 Tạo buổi họp ở Họp tháng</button>
 
-<EventExportPanel kind="WORK" :events="events" :marks="marks"/>
-
-<section class="warn-card" :class="{ok:!warnings.length}">
+<section v-if="isWork" class="warn-card" :class="{ok:!warnings.length}">
   <div class="w-head"><button @click="stepMonth(-1)">‹</button><strong>⚠️ Nghỉ công tác từ {{ABSENCE_LIMIT}} lần · tháng {{warnLabel}}</strong><button @click="stepMonth(1)">›</button></div>
   <p v-if="!workInMonth" class="w-empty">Tháng này chưa có buổi công tác nào.</p>
   <p v-else-if="!warnings.length" class="w-empty">✅ Không ai nghỉ từ {{ABSENCE_LIMIT}} buổi công tác trở lên ({{workInMonth}} buổi trong tháng).</p>
@@ -128,11 +128,12 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 
 <p v-if="loading&&!events.length" class="subtle center">Đang tải…</p>
 <p v-else-if="loadError" class="warning">{{loadError}} <button class="link" @click="load">Thử lại</button></p>
-<p v-else-if="!events.length" class="subtle center">Chưa có buổi công tác nào{{isSuper?'. Bấm "Tạo buổi công tác" để bắt đầu.':'.'}}</p>
+<p v-else-if="!events.length" class="subtle center">Chưa có buổi {{isWork?'công tác':'họp'}} nào{{isSuper&&isWork?'. Bấm "Tạo buổi công tác" để bắt đầu.':'.'}}</p>
 <div class="stack">
   <button v-for="e in events" :key="e.id" class="ev" @click="openId=e.id">
     <span class="date">🗓 {{fmtDate(e.date)}}</span>
     <strong class="ev-title">{{e.title}}</strong>
+    <span v-if="e.meetingId" class="doc-link" role="button" @click.stop="router.push(`/meetings?open=${e.meetingId}`)">📁 Tài liệu họp ›</span>
     <div v-if="marksOf(e.id).length" class="bchips">
       <span v-for="b in branches" :key="b.id" class="bchip" :style="{'--c':b.colorHex,'--t':textOn(b.colorHex)}"><i>{{b.name}}</i>{{branchTally(e.id,b.id).total?`${branchTally(e.id,b.id).PRESENT+branchTally(e.id,b.id).LATE}/${branchTally(e.id,b.id).total}`:'—'}}</span>
       <span class="all">{{pct(rate(tally(marksOf(e.id))))}}</span>
@@ -143,7 +144,7 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 </div>
 <div v-if="toast" class="toast">{{toast}}</div>
 
-<EventAttendanceSheet v-if="opened&&state.data" :key="opened.id" :event="opened" :events="events" :marks="marks" :branches="branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="isSuper" :start-branch="myBranch" @close="openId=null" @saved="onSaved" @edit="edit(opened)" @remove="remove(opened)"/>
+<EventAttendanceSheet v-if="opened&&state.data" :key="opened.id" :event="opened" :events="events" :marks="marks" :branches="branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="isSuper&&isWork" :start-branch="myBranch" @close="openId=null" @saved="onSaved" @edit="edit(opened)" @remove="remove(opened)"/>
 
 <Teleport to="body"><div v-if="editing" class="overlay sheet-overlay edit-overlay" @click.self="editing=null"><section class="sheet">
   <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi công tác':'🛠️ Tạo buổi công tác'}}</strong><button class="x" @click="editing=null">✕</button></div>
@@ -184,6 +185,7 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 .bchip i{font-style:normal;background:var(--c);color:var(--t);border-radius:999px;padding:1px 7px}
 .all{margin-left:auto;font-weight:900;color:#1d4ed8;font-size:.84rem}
 .todo{font-size:.78rem;font-weight:800;color:#b45309}
+.doc-link{justify-self:start;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;border-radius:999px;padding:3px 10px;font-size:.76rem;font-weight:800}
 .warn-card{background:#fef2f2;border:1px solid #fecaca;border-radius:16px;padding:11px 12px;margin-bottom:14px;display:grid;gap:8px}.warn-card.ok{background:#fff;border-color:#e7edf5}
 .w-head{display:grid;grid-template-columns:32px 1fr 32px;align-items:center;gap:6px;text-align:center}.w-head strong{font-size:.86rem;color:#991b1b}.warn-card.ok .w-head strong{color:#334155}
 .w-head button{border:1px solid #e2e8f0;background:#fff;border-radius:10px;height:32px;font-size:1.1rem;color:#475569}

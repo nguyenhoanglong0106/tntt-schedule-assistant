@@ -8,7 +8,22 @@ import { normalizeVi } from '@/utils/normalize'
 const WEEKDAY = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7']
 const dayHead = (d: string) => `${WEEKDAY[new Date(`${d}T12:00:00Z`).getUTCDay()]} (${d.slice(8, 10)}/${d.slice(5, 7)})`
 
-type Ctx = { data: AppData; profile: Profile; today: string; events: OrgEvent[]; marks: EventMark[] }
+/** Where things are (same map as the server AI's BẢN ĐỒ APP), most specific first */
+const HELP: { match: RegExp; text: string }[] = [
+  { match: /excel|xuat|bao cao/, text: '📥 Xuất Excel: Cá nhân → 📊 Thống kê & báo cáo → tab 📥 Xuất Excel. Chọn Phân công & siêng năng (cả năm), Công tác hoặc Họp, rồi chọn năm / năm học / tháng / tự chọn ngày.' },
+  { match: /diem danh.*hop|hop.*diem danh/, text: '📋 Điểm danh họp: thanh dưới 📋 Điểm danh → tab 📁 Họp, hoặc Cá nhân → 📁 Họp tháng → mở buổi họp → 📋 Điểm danh buổi họp.' },
+  { match: /tao.*cong tac|cong tac.*tao|ve sinh/, text: '🛠️ Tạo công tác (Ban điều hành): 📋 Điểm danh → tab Công tác → ＋ Tạo buổi công tác (một ngày, nhiều ngày hoặc 🔁 hằng tuần như vệ sinh mỗi CN). Hoặc ✨ AI → 🛠️ Tạo công tác.' },
+  { match: /check.?in|duyet/, text: '🙋 Check-in: thành viên dùng tài khoản thư ký → nút 🙋 Check-in ở thanh dưới. Trưởng ngành duyệt ở 📋 Điểm danh → tab Phân công → 🙋 Chờ duyệt check-in.' },
+  { match: /diem danh/, text: '📋 Điểm danh: thanh dưới → 📋 Điểm danh, có 3 tab Phân công · Công tác · Họp. Mặc định có mặt, chỉ bấm người trễ / vắng rồi Lưu. Nhanh hơn: ✨ AI → ✅ Điểm danh nhanh.' },
+  { match: /tao lich|phan cong|sao chep|xuat anh|doc sach/, text: '📅 Lịch → ＋ Tạo lịch (chọn ngành, công việc, ngày giờ, người). Có 📋 Sao chép lịch tuần trước và 🖼️ Xuất ảnh. Tuần ngành mình đọc sách thì bấm ô 📖 Đọc sách để nhập người đọc.' },
+  { match: /sieng nang|thong ke|xep hang/, text: '🏆 Siêng năng: Cá nhân → 📊 Thống kê & báo cáo → tab 🏆 Siêng năng (tab 📊 Phân công để xem ai được giao bao nhiêu lần).' },
+  { match: /hop|tai lieu/, text: '📁 Họp tháng: Cá nhân → 📁 Họp tháng & tài liệu: tạo buổi họp, 📷 chụp ảnh / 📎 thêm file, ✨ tóm tắt AI, 🔔 báo các trưởng ngành.' },
+  { match: /thong bao|nhac/, text: '🔔 Nhắc việc → bật “📲 Thông báo điện thoại” trên từng máy. iPhone phải cài app vào màn hình chính trước (Cá nhân → 📲 Cài app).' },
+  { match: /tai khoan|mat khau|cai dat|gio mac dinh/, text: '⚙️ Cài đặt (Ban điều hành): Cá nhân → ⚙️ Cài đặt → 🧰 Công việc & giờ mặc định, 📖 Vòng đọc sách, ➕ Tạo tài khoản ngành.' },
+  { match: /phien ban|version/, text: '📦 Phiên bản: cuối trang Cá nhân.' },
+]
+
+type Ctx ={ data: AppData; profile: Profile; today: string; events: OrgEvent[]; marks: EventMark[] }
 type Answer = { kind: 'answer' | 'share'; text: string }
 
 /** One line per schedule / công tác of a day: "06:00 – 🍦 Bán kem – Ấu: An, Bình" */
@@ -27,6 +42,12 @@ export function demoAnswer(message: string, ctx: Ctx): Answer | null {
   const n = normalizeVi(message)
   const { data, profile, today, events, marks } = ctx
   const ownOnly = profile.role !== 'SUPER_ADMIN' && /nganh minh/.test(n)
+
+  // "…ở đâu?", "làm sao…?": where things are in the app
+  if (/(o dau|cho nao|lam sao|lam the nao|cach nao|the nao de|huong dan)/.test(n)) {
+    const tip = HELP.find(h => h.match.test(n))
+    if (tip) return { kind: 'answer', text: tip.text }
+  }
 
   // Schedules of a day or a week, or a message to send to the group
   const days = /hom nay/.test(n) ? [today] : /ngay mai/.test(n) ? [addDays(today, 1)]

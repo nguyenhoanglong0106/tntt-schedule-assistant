@@ -65,7 +65,7 @@ async function removeType(){
   typeForm.value=null;await refresh();pickTask(taskChoices.value[0]?.id??'')
 }
 </script>
-<template><div class="page" v-if="state.data"><div class="page-head"><button class="icon-btn" @click="router.back()">‹</button><div style="flex:1"><div class="eyebrow">SUPER ADMIN</div><h1>Giờ mặc định công việc</h1></div></div>
+<template><div class="page" v-if="state.data"><div class="page-head"><button class="icon-btn" @click="router.back()">‹</button><div style="flex:1"><div class="eyebrow">CÀI ĐẶT</div><h1>Công việc &amp; giờ mặc định</h1></div></div>
 <p class="subtle">Chọn công việc, chọn giờ, rồi chọn áp dụng cho Ngành nào. Đọc sách có quy tắc giờ riêng nên không hiện ở đây.</p>
 
 <div class="row-head"><h2>Công việc</h2><button class="icon-btn small" aria-label="Thêm công việc" @click="newType">{{typeForm&&!typeForm.id?'✕':'＋'}}</button></div>

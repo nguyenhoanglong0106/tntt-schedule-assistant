@@ -53,7 +53,22 @@ Deno.serve(async(req)=>{
         counts.set(k,c)
       }
     }
-    const context={profile:profileR.data,branches:branchesR.data??[],task_types:tasksR.data??[],members:membersR.data??[],classes:classesR.data??[],schedules:schedulesR.data??[],reading_rotation:rotationR.data,branch_default_times:timesR.data??[],assignment_history_60d:[...counts.values()],week_start:weekStart,today:new Date(Date.now()+7*3600000).toISOString().slice(0,10),timezone:'Asia/Ho_Chi_Minh'}
+    // Công tác and meetings (attendance by branch) from 45 days back to 60 days ahead, for quick marking and absence questions
+    const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
+    const dayOffset=(n:number)=>new Date(new Date(`${today}T00:00:00Z`).getTime()+n*86400000).toISOString().slice(0,10)
+    const {data:evRows}=await db.from('org_events').select('id,kind,title,event_date,meeting_id').gte('event_date',dayOffset(-45)).lte('event_date',dayOffset(60)).order('event_date').limit(120)
+    const events=(evRows??[]) as any[]
+    const evMarks:any[]=[]
+    if(events.length)for(let from=0;;from+=1000){
+      const {data}=await db.from('org_event_attendance').select('event_id,member_id,branch_id,status').in('event_id',events.map(e=>e.id)).order('event_id').order('member_id').range(from,from+999)
+      evMarks.push(...(data??[]));if(!data||data.length<1000)break
+    }
+    const orgEvents=events.map(e=>{
+      const own=evMarks.filter(m=>m.event_id===e.id);const marked:Record<string,string>={}
+      for(const b of (branchesR.data??[]) as any[]){const r=own.filter(m=>m.branch_id===b.id);if(r.length)marked[b.id]=`${r.filter(m=>m.status==='PRESENT'||m.status==='LATE').length}/${r.length}`}
+      return{id:e.id,kind:e.kind,title:e.title,date:e.event_date,has_documents:!!e.meeting_id,marked,not_present:own.filter(m=>m.status!=='PRESENT').map(m=>({member_id:m.member_id,status:m.status}))}
+    })
+    const context={profile:profileR.data,org_events:orgEvents,branches:branchesR.data??[],task_types:tasksR.data??[],members:membersR.data??[],classes:classesR.data??[],schedules:schedulesR.data??[],reading_rotation:rotationR.data,branch_default_times:timesR.data??[],assignment_history_60d:[...counts.values()],week_start:weekStart,today:new Date(Date.now()+7*3600000).toISOString().slice(0,10),timezone:'Asia/Ho_Chi_Minh'}
     // Attendance/diligence and meetings as the app computes them (same figures as its KPI screen); capped so an oversized body cannot blow up the prompt
     if(body.insights&&typeof body.insights==='object'&&JSON.stringify(body.insights).length<120_000)(context as any).insights=body.insights
     const instructions=`Bạn là trợ lý phân công TNTT. Chỉ dùng dữ liệu CONTEXT, không bịa. Hiểu tiếng Việt tự nhiên.\n
@@ -82,7 +97,13 @@ HỌP THÁNG: CONTEXT.insights.meetings là các buổi họp gần nhất (ghi 
 
 ĂN SÁNG: CONTEXT.insights.breakfast là bữa ăn sáng chung Chủ nhật tới lúc 08:00 (sunday, deadline = thứ 6 23:59, choosing_open, status OPEN/ORDERED/SKIPPED, ordered_dishes khi đã chốt, results xếp theo percent = số ngành chọn ÷ số ngành đã chọn rồi points (ưu tiên 1 = 3 điểm, 2 = 2, 3 = 1), not_chosen, headcount_total/headcount_by_branch = số suất). Trả lời CN này ăn gì, món nào đang dẫn, ngành nào chưa chọn, tổng bao nhiêu suất; có thể soạn tin nhắc các ngành chọn món hoặc báo món đã chốt (kind=share). status=SKIPPED nghĩa là tuần đó nghỉ ăn sáng.
 
-CHỈ ĐỌC: không có operation sửa điểm danh, họp hay chọn món ăn sáng; nếu user muốn sửa, hướng dẫn vào trang Điểm danh, Họp tháng hoặc Cá nhân → 🍜 Ăn sáng Chủ nhật.`
+CÔNG TÁC & ĐIỂM DANH HỌP: CONTEXT.org_events là các buổi công tác của cả Đoàn (kind=WORK, vd vệ sinh Nhà Giáo Lý hằng tuần) và buổi họp (kind=MEETING) từ 45 ngày trước đến 60 ngày tới. Mỗi buổi điểm danh TỪNG NGƯỜI theo ngành: marked = "có mặt/đã điểm danh" theo branch_id (ngành chưa có trong marked = chưa điểm danh), not_present = người trễ/có phép/vắng. Nghỉ (vắng hoặc có phép) từ 3 buổi công tác trong một tháng là bị cảnh báo. Trả lời được: buổi nào chưa điểm danh, ai vắng, ai nghỉ công tác nhiều.
+Hai operation cho việc này:
+CREATE_WORK_EVENTS chỉ SUPER_ADMIN: {"op":"CREATE_WORK_EVENTS","title":"...","dates":["YYYY-MM-DD"],"notes":"hoặc rỗng"}: tạo một buổi công tác cho MỖI ngày trong dates. Tự tính dates từ câu user (vd "mỗi Chủ nhật từ nay đến hết tháng 2", "cả tuần sau", "T7 và CN tuần này"), theo today và timezone; tối đa 60 ngày; bỏ ngày đã có buổi công tác cùng tên trong org_events. Thiếu tên hoặc không rõ ngày thì clarify. Không tạo buổi họp bằng AI (họp tạo ở trang Họp tháng).
+MARK_EVENT_ATTENDANCE: {"op":"MARK_EVENT_ATTENDANCE","event_id":"uuid","all_present_branch_ids":["uuid"],"marks":[{"member_id":"uuid","status":"PRESENT|LATE|EXCUSED|ABSENT"}]}: điểm danh một buổi trong org_events (công tác hoặc họp). all_present_branch_ids = các ngành mà mọi thành viên được ghi Có mặt trước; sau đó marks ghi đè từng người. "Cả Đoàn có mặt, vắng An" thì all_present_branch_ids = mọi ngành và marks = [An ABSENT]; "ngành Thiếu đủ" thì chỉ ngành Thiếu; chỉ sửa vài người thì all_present_branch_ids = []. "vắng có phép"/"xin phép" = EXCUSED, "trễ"/"đến muộn" = LATE, "vắng"/"nghỉ" = ABSENT. BRANCH_ADMIN chỉ điểm danh ngành mình: all_present_branch_ids chỉ chứa branch_id của mình, marks chỉ người ngành mình; mặc định "có mặt hết" nghĩa là ngành mình. Xác định buổi theo tên/ngày (vd "vệ sinh CN vừa rồi" = buổi WORK gần nhất đã qua khớp tên); nhiều buổi khớp hoặc tên người trùng ở nhiều ngành thì clarify, không đoán. Mỗi action chỉ một buổi.
+Với 2 operation này, hệ thống tự liệt kê chi tiết trong bản xem trước; preview_lines của bạn có thể để rỗng.
+
+CHỈ ĐỌC: không có operation sửa điểm danh lịch phân công (schedules), tài liệu họp hay chọn món ăn sáng; nếu user muốn sửa, hướng dẫn vào trang Điểm danh, Họp tháng hoặc Cá nhân → 🍜 Ăn sáng Chủ nhật.`
     const apiKey=Deno.env.get('GEMINI_API_KEY')
     if(!apiKey)return json({kind:'clarify',text:'AI chưa được cấu hình. Vui lòng liên hệ admin để thiết lập GEMINI_API_KEY.'})
     // Google retires/restricts model ids over time, so fall back to the next model on 404 or persistent overload.
@@ -131,16 +152,59 @@ CHỈ ĐỌC: không có operation sửa điểm danh, họp hay chọn món ăn
     if(profileR.data?.role==='BRANCH_SECRETARY')return json({kind:'answer',text:'Tài khoản thư ký ngành chỉ xem được lịch, không thay đổi được. Hãy nhờ trưởng ngành nhé.'})
     if(parsed.kind!=='action'||!Array.isArray(parsed.operations)||!parsed.operations.length)return json({kind:'clarify',text:'Tôi chưa tạo được thao tác an toàn. Vui lòng nói rõ hơn.'})
     const profile=profileR.data;const branchIds=new Set((branchesR.data??[]).map((x:any)=>x.id));const taskIds=new Set((tasksR.data??[]).map((x:any)=>x.id));const memberMap=new Map((membersR.data??[]).map((x:any)=>[x.id,x]));const classMap=new Map((classesR.data??[]).map((x:any)=>[x.id,x]));
+    // Công tác / attendance operations: checked here and spelled out from the data, so the preview always matches what will be saved
+    const STATUS_VI:Record<string,string>={PRESENT:'✅ Có mặt',LATE:'⏰ Trễ',EXCUSED:'🟡 Có phép',ABSENT:'❌ Vắng'}
+    const branchName=(id:string)=>(branchesR.data??[]).find((b:any)=>b.id===id)?.name??'?'
+    const dmw=(d:string)=>{const w=new Date(`${d}T12:00:00Z`).getUTCDay();return`${w===0?'CN':`T${w+1}`} ${d.slice(8,10)}/${d.slice(5,7)}`}
+    const eventLines:string[]=[]
+    for(const op of parsed.operations){
+      if(op.op==='CREATE_WORK_EVENTS'){
+        if(profile.role!=='SUPER_ADMIN')return json({kind:'answer',text:'Chỉ Ban điều hành tạo được buổi công tác.'})
+        const title=String(op.title??'').trim().slice(0,200)
+        const dates=[...new Set((Array.isArray(op.dates)?op.dates:[]).map(String))].filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d))).sort() as string[]
+        if(!title||!dates.length)return json({kind:'clarify',text:'Cho tôi biết tên buổi công tác và các ngày cần tạo nhé.'})
+        if(dates.length>60)return json({kind:'clarify',text:'Mỗi lần tạo tối đa 60 buổi. Hãy chia nhỏ khoảng thời gian.'})
+        Object.assign(op,{title,dates,notes:String(op.notes??'').trim()})
+        eventLines.push(`🛠️ Tạo ${dates.length} buổi công tác "${title}":`,dates.map(dmw).join(', '))
+        if(op.notes)eventLines.push(`Ghi chú: ${op.notes}`)
+      }
+      if(op.op==='MARK_EVENT_ATTENDANCE'){
+        const {data:ev}=await db.from('org_events').select('id,kind,title,event_date').eq('id',String(op.event_id??'')).maybeSingle()
+        if(!ev)return json({kind:'clarify',text:'Tôi chưa xác định được buổi cần điểm danh. Hãy nói rõ tên và ngày của buổi đó.'})
+        const all=[...new Set((Array.isArray(op.all_present_branch_ids)?op.all_present_branch_ids:[]).map(String))] as string[]
+        const marks=(Array.isArray(op.marks)?op.marks:[]).map((m:any)=>({member_id:String(m?.member_id??''),status:String(m?.status??'')}))
+        if(all.some(b=>!branchIds.has(b)))throw new Error('AI returned invalid branch')
+        for(const m of marks){if(!memberMap.has(m.member_id))return json({kind:'clarify',text:'Có tên người tôi chưa tìm thấy trong danh sách thành viên. Hãy kiểm tra lại tên.'});if(!STATUS_VI[m.status])throw new Error('AI returned invalid status')}
+        if(!all.length&&!marks.length)return json({kind:'clarify',text:'Cho tôi biết ngành nào có mặt và ai vắng / trễ nhé.'})
+        if(profile.role==='BRANCH_ADMIN'&&(all.some(b=>b!==profile.branch_id)||marks.some((m:any)=>(memberMap.get(m.member_id) as any).branch_id!==profile.branch_id)))return json({kind:'answer',text:'Bạn chỉ điểm danh được thành viên ngành mình. Ngành khác do trưởng ngành đó hoặc Ban điều hành điểm danh.'})
+        Object.assign(op,{event_id:ev.id,all_present_branch_ids:all,marks})
+        eventLines.push(`📋 ${ev.kind==='MEETING'?'Họp':'Công tác'} "${ev.title}" · ${dmw(ev.event_date)}`)
+        for(const b of all){
+          const size=(membersR.data??[]).filter((m:any)=>m.branch_id===b).length
+          const others=marks.filter((m:any)=>(memberMap.get(m.member_id) as any).branch_id===b&&m.status!=='PRESENT').length
+          eventLines.push(`Ngành ${branchName(b)}: ${size-others}/${size} có mặt`)
+        }
+        for(const st of ['ABSENT','EXCUSED','LATE','PRESENT']){
+          const who=marks.filter((m:any)=>m.status===st).map((m:any)=>{const x:any=memberMap.get(m.member_id);return`${x.full_name} (${branchName(x.branch_id)})`})
+          if(who.length)eventLines.push(`${STATUS_VI[st]}: ${who.join(', ')}`)
+        }
+      }
+    }
     for(const op of parsed.operations){
       if(op.op==='CREATE_SCHEDULE'||op.op==='UPDATE_SCHEDULE'){
         if(!branchIds.has(op.branch_id)||!taskIds.has(op.task_type_id))throw new Error('AI returned invalid branch/task')
         if(profile.role==='BRANCH_ADMIN'&&op.branch_id!==profile.branch_id)return json({kind:'answer',text:'Bạn có thể xem lịch Ngành khác nhưng chỉ được chỉnh sửa dữ liệu của Ngành mình.'})
         for(const a of op.assignees??[]){const entity:any=a.type==='MEMBER'?memberMap.get(a.id):classMap.get(a.id);if(!entity||entity.branch_id!==op.branch_id)throw new Error('AI returned invalid assignee')}
       }
-      if(!['CREATE_SCHEDULE','UPDATE_SCHEDULE','DELETE_SCHEDULE','UPDATE_READING_ROTATION'].includes(op.op))return json({kind:'clarify',text:'Tôi chưa hỗ trợ thao tác này.'})
+      if(!['CREATE_SCHEDULE','UPDATE_SCHEDULE','DELETE_SCHEDULE','UPDATE_READING_ROTATION','CREATE_WORK_EVENTS','MARK_EVENT_ATTENDANCE'].includes(op.op))return json({kind:'clarify',text:'Tôi chưa hỗ trợ thao tác này.'})
       if(op.op==='UPDATE_READING_ROTATION'&&profile.role!=='SUPER_ADMIN')return json({kind:'answer',text:'Chỉ Super Admin được thay đổi vòng đọc sách.'})
     }
-    const id=crypto.randomUUID();const{error}=await db.from('ai_pending_actions').insert({id,user_id:user.id,intent:String(parsed.intent||'AI_ACTION'),payload:{operations:parsed.operations},preview_data:{title:String(parsed.preview_title||'Xác nhận thay đổi'),lines:Array.isArray(parsed.preview_lines)?parsed.preview_lines:[]},status:'PENDING',expires_at:new Date(Date.now()+15*60_000).toISOString()});if(error)throw error
-    return json({kind:'pending',action:{id,intent:String(parsed.intent||'AI_ACTION'),payload:{operations:parsed.operations},previewTitle:String(parsed.preview_title||'Xác nhận thay đổi'),previewLines:Array.isArray(parsed.preview_lines)?parsed.preview_lines:[],status:'PENDING'}})
+    // Schedule changes keep the AI's own lines; công tác / attendance lines come from the data above
+    const aiLines=Array.isArray(parsed.preview_lines)?parsed.preview_lines.map(String):[]
+    const hasScheduleOps=parsed.operations.some((op:any)=>!['CREATE_WORK_EVENTS','MARK_EVENT_ATTENDANCE'].includes(op.op))
+    const previewLines=[...eventLines,...(hasScheduleOps||!eventLines.length?aiLines:[])]
+    const previewTitle=String(parsed.preview_title||'Xác nhận thay đổi')
+    const id=crypto.randomUUID();const{error}=await db.from('ai_pending_actions').insert({id,user_id:user.id,intent:String(parsed.intent||'AI_ACTION'),payload:{operations:parsed.operations},preview_data:{title:previewTitle,lines:previewLines},status:'PENDING',expires_at:new Date(Date.now()+15*60_000).toISOString()});if(error)throw error
+    return json({kind:'pending',action:{id,intent:String(parsed.intent||'AI_ACTION'),payload:{operations:parsed.operations},previewTitle,previewLines,status:'PENDING'}})
   }catch(e:any){const status=e?.message==='UNAUTHORIZED'?401:500;return json({error:e?.message??'Unknown error'},status)}
 })

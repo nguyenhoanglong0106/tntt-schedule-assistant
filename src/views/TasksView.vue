@@ -8,13 +8,15 @@ import { useApp } from '@/composables/useApp'
 import { copyWeek, deleteSchedule, saveSchedule } from '@/services/dataService'
 import type { Schedule } from '@/types'
 import { addDays, datesOfWeek, formatShortDate, startOfWeek, todayISO, weekdayLabel, weekLabel } from '@/utils/date'
+import { isRetiredTask } from '@/utils/kpi'
 import { canEditBranch } from '@/utils/roles'
 const {state,refresh,readOnly}=useApp();const cursor=ref(todayISO());const showEditor=ref(false);const editing=ref<Schedule|null>(null)
 // Thư ký ngành starts on its own branch
 const allBranches=ref(false);const mineOnly=computed(()=>readOnly.value&&!allBranches.value)
 onMounted(refresh)
 const days=computed(()=>datesOfWeek(cursor.value).filter(d=>itemsFor(d).length>0))
-const itemsFor=(d:string)=>state.data?.schedules.filter(s=>s.taskCode!=='READING'&&s.date===d&&(!mineOnly.value||s.branchId===state.profile?.branchId)).sort((a,b)=>(a.startTime||'99:99').localeCompare(b.startTime||'99:99'))??[]
+// Reading has its own screen; Vệ sinh is a công tác of the Đoàn now (Cá nhân → Điểm danh công tác)
+const itemsFor=(d:string)=>state.data?.schedules.filter(s=>s.taskCode!=='READING'&&!isRetiredTask(s.taskCode)&&s.date===d&&(!mineOnly.value||s.branchId===state.profile?.branchId)).sort((a,b)=>(a.startTime||'99:99').localeCompare(b.startTime||'99:99'))??[]
 function branchOf(s:Schedule){return state.data?.branches.find(b=>b.id===s.branchId)}
 // Schedules without their own time use the branch default (same rule as reminders).
 const timeOf=(s:Schedule)=>s.startTime??state.data?.taskTypeBranchTimes.find(t=>t.taskTypeId===s.taskTypeId&&t.branchId===s.branchId)?.startTime??null
@@ -29,7 +31,7 @@ function openCreate(){editing.value=null;showEditor.value=true}
 // Copy last week's schedules (own branch for branch admins; all for super admin) into the shown week
 const prevWeek=computed(()=>addDays(startOfWeek(cursor.value),-7))
 const copyScope=computed(()=>state.profile?.role==='SUPER_ADMIN'?null:state.profile?.branchId??null)
-const prevCount=computed(()=>state.data?.schedules.filter(s=>s.taskCode!=='READING'&&s.status!=='CANCELLED'&&s.date>=prevWeek.value&&s.date<=addDays(prevWeek.value,6)&&(!copyScope.value||s.branchId===copyScope.value)).length??0)
+const prevCount=computed(()=>state.data?.schedules.filter(s=>s.taskCode!=='READING'&&!isRetiredTask(s.taskCode)&&s.status!=='CANCELLED'&&s.date>=prevWeek.value&&s.date<=addDays(prevWeek.value,6)&&(!copyScope.value||s.branchId===copyScope.value)).length??0)
 const copying=ref(false)
 async function copyPrev(){
   if(!confirm(`Sao chép ${prevCount.value} lịch của tuần ${weekLabel(prevWeek.value)} sang tuần ${weekLabel(cursor.value)}?\nLịch trùng (cùng ngày, giờ, công việc) sẽ được bỏ qua.`))return

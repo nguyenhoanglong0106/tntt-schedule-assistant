@@ -4,6 +4,9 @@ import { savePendingAction, getPendingAction, saveSchedule } from '@/services/da
 import type { AppData, PendingAction, Profile, Schedule, TaskCode } from '@/types'
 import { nextWeekdayInWeek, readingBranchForDate, startOfWeek, todayISO, weekLabel } from '@/utils/date'
 import { normalizeVi } from '@/utils/normalize'
+import { demoEventAction, quickMarkRows } from '@/services/aiDemoEvents'
+import { demoAnswer } from '@/services/aiDemoAnswers'
+import { createEvents, listEvents, saveEventMarks } from '@/services/eventService'
 
 type AiResult = { kind:'answer'; text:string } | { kind:'pending'; action:PendingAction } | { kind:'clarify'; text:string; retry?:boolean } | { kind:'share'; text:string }
 export type ChatTurn = { from:'user'|'ai'; text:string }
@@ -13,14 +16,14 @@ type Draft = { taskCode:TaskCode; date:string; branchId:string; startTime?:strin
 const dayMap: Record<string,number> = { 't2':1,'thu 2':1,'thu hai':1,'t3':2,'thu 3':2,'thu ba':2,'t5':4,'thu 5':4,'thu nam':4,'cn':0,'chu nhat':0 }
 
 function memberMatches(name:string,data:AppData,branchId?:string){ const n=normalizeVi(name); return data.members.filter(m=>(!branchId||m.branchId===branchId)&&normalizeVi(m.fullName).includes(n)) }
-function taskFromText(n:string):TaskCode|undefined{ if(n.includes('doc sach'))return'READING';if(n.includes('ban kem'))return'ICE_CREAM';if(n.includes('van phong'))return'OFFICE_DUTY';if(n.includes('ve sinh'))return'CLEANING';return undefined }
+function taskFromText(n:string):TaskCode|undefined{ if(n.includes('doc sach'))return'READING';if(n.includes('ban kem'))return'ICE_CREAM';if(n.includes('van phong'))return'OFFICE_DUTY';return undefined }
 function taskMeta(code:TaskCode,data:AppData){return data.taskTypes.find(t=>t.code===code)!}
 
 function demoQuery(message:string,data:AppData):AiResult|null{
   const n=normalizeVi(message); const now=new Date().toISOString().slice(0,10); const week=startOfWeek(now)
   if(n.includes('nganh nao')&&n.includes('doc sach')){const b=readingBranchForDate(week,data.rotation,data.branches);return{kind:'answer',text:b?`Tuần ${weekLabel(week)}, Ngành ${b.name} phụ trách đọc sách.`:'Chưa cấu hình vòng đọc sách.'}}
-  if(n.includes('ai ban kem')||n.includes('ai truc van phong')||n.includes('ai ve sinh')){
-    const code=n.includes('ban kem')?'ICE_CREAM':n.includes('van phong')?'OFFICE_DUTY':'CLEANING'; const sunday=nextWeekdayInWeek(week,0)
+  if(n.includes('ai ban kem')||n.includes('ai truc van phong')){
+    const code=n.includes('ban kem')?'ICE_CREAM':'OFFICE_DUTY'; const sunday=nextWeekdayInWeek(week,0)
     const list=data.schedules.filter(s=>s.date===sunday&&s.taskCode===code)
     if(!list.length)return{kind:'answer',text:`Chủ Nhật ${sunday} chưa có lịch ${taskMeta(code,data).name.toLowerCase()}.`}
     return{kind:'answer',text:list.map(s=>{const b=data.branches.find(x=>x.id===s.branchId);return `${b?.name}: ${s.startTime??''} · ${s.assignees.map(a=>a.label).join(', ')||'chưa phân công'}`}).join('\n')}
@@ -33,7 +36,7 @@ function demoQuery(message:string,data:AppData):AiResult|null{
 
 function demoCommand(message:string,data:AppData,profile:Profile):AiResult{
   const n=normalizeVi(message); const taskCode=taskFromText(n)
-  if(!taskCode)return{kind:'clarify',text:'Tôi chưa xác định được công việc. Hãy nói rõ: đọc sách, bán kem, trực văn phòng hoặc vệ sinh.'}
+  if(!taskCode)return{kind:'clarify',text:'(Chế độ demo, chưa nối AI thật) Tôi hiểu được: hỏi lịch hôm nay / ngày mai / tuần sau, soạn tin tuần này, buổi chưa điểm danh, ai siêng nhất, điểm danh nhanh, tạo công tác, và xếp lịch như “T2 An đọc sách”.'}
   const currentWeek=startOfWeek(new Date().toISOString().slice(0,10))
   let branchId=profile.branchId
   for(const b of data.branches) if(n.includes(normalizeVi(b.name))) branchId=b.id
@@ -75,6 +78,12 @@ export async function sendAiMessage(message:string,data:AppData,profile:Profile,
     }
     return result as AiResult
   }
+  const {events,marks}=await listEvents()
+  // Questions first (today, next week, group message, unmarked, most diligent), so "chưa điểm danh?" is never taken as marking
+  const ans=demoAnswer(message,{data,profile,today:todayISO(),events,marks}); if(ans)return ans
+  // Công tác (vệ sinh…) and quick attendance are the whole Đoàn's, so no branch is asked for
+  const ev=demoEventAction(message,{today:todayISO(),profile,branches:data.branches,members:data.members,events})
+  if(ev){if(ev.kind==='pending')await savePendingAction(ev.action);return ev}
   const query=demoQuery(message,data); if(query)return query
   const result=demoCommand(message,data,profile); if(result.kind==='pending')await savePendingAction(result.action); return result
 }
@@ -82,6 +91,9 @@ export async function sendAiMessage(message:string,data:AppData,profile:Profile,
 export async function confirmAiAction(id:string,data:AppData):Promise<{message:string}>{
   if(isSupabaseConfigured&&supabase){const{data:result,error}=await supabase.functions.invoke('ai-confirm-action',{body:{pending_action_id:id}});if(error)throw error;return result}
   const action=await getPendingAction(id);if(!action||action.status!=='PENDING')throw new Error('Yêu cầu xác nhận không còn hiệu lực.')
+  const p=action.payload as any
+  if(p.workEvents){await createEvents({kind:'WORK',title:p.workEvents.title,notes:null},p.workEvents.dates);return{message:`Đã tạo ${p.workEvents.dates.length} buổi công tác "${p.workEvents.title}".`}}
+  if(p.mark){const {marks}=await listEvents();const rows=quickMarkRows(p.mark,data.members,marks.filter(m=>m.eventId===p.mark.eventId));await saveEventMarks(p.mark.eventId,rows);return{message:`Đã lưu điểm danh ${rows.length} người.`}}
   const drafts=(action.payload.drafts??[]) as Draft[]
   for(const d of drafts){const task=taskMeta(d.taskCode,data);const assignees=d.assigneeIds.map(memberId=>({type:'MEMBER' as const,memberId,label:data.members.find(m=>m.id===memberId)?.fullName??'Không rõ'}));await saveSchedule({taskTypeId:task.id,taskCode:task.code,taskName:task.name,taskIcon:task.icon,branchId:d.branchId,date:d.date,startTime:d.startTime,status:assignees.length?'ASSIGNED':'UNASSIGNED',notes:null,assignees,reminderOffsets:[180]})}
   return{message:`Đã lưu ${drafts.length} phân công.`}

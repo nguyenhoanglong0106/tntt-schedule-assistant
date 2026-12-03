@@ -1,10 +1,11 @@
 import { ref, watch } from 'vue'
 
 // ctx: what the AI sees for this turn in later requests (e.g. the preview it proposed), when it differs from the bubble text
-export type ChatMessage = { from:'user'|'ai'; text:string; ctx?:string; share?:boolean; at?:number; retry?:string }
+// choices: buttons under the latest AI message while a step-by-step flow (Tạo công tác, Điểm danh nhanh) waits for an answer
+export type ChatMessage = { from:'user'|'ai'; text:string; ctx?:string; share?:boolean; at?:number; retry?:string; choices?:string[] }
 
 const KEY='tntt-ai-chat-v1'
-const GREETING:ChatMessage={from:'ai',text:'Chào bạn 👋 Hãy nói việc cần phân công, hỏi về lịch, hoặc nhờ tôi soạn tin nhắn gửi nhóm.'}
+const GREETING:ChatMessage={from:'ai',text:'Chào bạn 👋 Hãy nói việc cần phân công, điểm danh nhanh, hỏi về lịch, hoặc nhờ tôi soạn tin nhắn gửi nhóm.'}
 const load=():ChatMessage[]=>{try{const raw=sessionStorage.getItem(KEY);if(raw)return JSON.parse(raw)}catch{}return [GREETING]}
 
 // Module-level so the conversation survives switching tabs; sessionStorage so it survives a reload

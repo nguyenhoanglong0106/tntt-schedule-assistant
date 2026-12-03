@@ -36,7 +36,12 @@ export function hasStarted(s: Schedule, data: AppData, now = new Date()) {
 export const canMark = (s: Schedule, profile: Profile) => canEditBranch(profile, s.branchId)
 
 /** A task given to a whole class, or to the whole branch (nobody picked), is marked person by person */
-export const isGroupTask = (s: Schedule) => !s.assignees.length || s.assignees.some(a => a.type === 'CLASS')
+/** Task types no longer scheduled by branches: Vệ sinh Nhà Giáo Lý became a công tác of the whole Đoàn (Dec 2026).
+ *  Their past schedules keep their attendance and points but leave the Công tác tab, week copying and new schedules. */
+export const RETIRED_TASK_CODES: string[] = ['CLEANING']
+export const isRetiredTask = (code: string) => RETIRED_TASK_CODES.includes(code)
+
+export const isGroupTask =(s: Schedule) => !s.assignees.length || s.assignees.some(a => a.type === 'CLASS')
 
 /** Group members of a schedule, one entry per person: everyone in an assigned class, or the whole branch when nobody was picked */
 export function groupMembersOf(s: Schedule, data: AppData): { member: Member; group: string }[] {
@@ -54,7 +59,8 @@ export function pendingAttendance(data: AppData, profile: Profile, today: string
   const marked = new Set(data.attendance.map(a => a.scheduleId))
   const from = addDays(today, -days)
   return data.schedules
-    .filter(s => s.date >= from && s.date <= today && s.status !== 'CANCELLED' && hasPeople(s, data) && !marked.has(s.id) && canMark(s, profile) && hasStarted(s, data))
+    // Vệ sinh moved to the Đoàn's công tác: its old schedules are no longer asked to be marked
+    .filter(s => s.date >= from && s.date <= today && s.status !== 'CANCELLED' && !isRetiredTask(s.taskCode) && hasPeople(s, data) && !marked.has(s.id) && canMark(s, profile) && hasStarted(s, data))
     .sort((a, b) => b.date.localeCompare(a.date) || (timeOf(b, data) ?? '').localeCompare(timeOf(a, data) ?? ''))
 }
 

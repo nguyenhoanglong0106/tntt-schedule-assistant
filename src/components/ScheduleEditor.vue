@@ -4,14 +4,15 @@ import { REMINDER_PRESETS } from '@/lib/constants'
 import type { AppData, Assignee, Profile, Schedule, TaskCode } from '@/types'
 import { endOfWeek, formatShortDate, readingBranchForDate, startOfWeek, todayISO } from '@/utils/date'
 import { normalizeVi } from '@/utils/normalize'
+import { isRetiredTask } from '@/utils/kpi'
 import TimeInput24 from '@/components/TimeInput24.vue'
 
 const props=defineProps<{data:AppData;profile:Profile;existing?:Schedule|null;hideReading?:boolean;weekCursor?:string;defaultTask?:{code:TaskCode;date:string}}>()
 // A schedule whose task type was removed later still opens: its own type stays a choice for it
 const types=computed(()=>{const e=props.existing;return e&&!props.data.taskTypes.some(t=>t.code===e.taskCode)?[...props.data.taskTypes,{id:e.taskTypeId,code:e.taskCode,name:e.taskName,icon:e.taskIcon}]:props.data.taskTypes})
-const taskChoices=computed(()=>props.hideReading?types.value.filter(t=>t.code!=='READING'):types.value)
-// Vệ sinh by default while it is still a branch task (it became a công tác of the Đoàn in Dec 2026), else the first choice
-const defaultCode=taskChoices.value.find(t=>t.code==='CLEANING')?.code??taskChoices.value[0]?.code??'CLEANING'
+// Vệ sinh is the Đoàn's công tác now: never offered for a new schedule (an old one being opened still shows its own type)
+const taskChoices=computed(()=>types.value.filter(t=>!(props.hideReading&&t.code==='READING')&&(!isRetiredTask(t.code)||t.code===props.existing?.taskCode)))
+const defaultCode=taskChoices.value[0]?.code??'ICE_CREAM'
 type QuickSave={id?:string;taskTypeId:string;taskCode:TaskCode;taskName:string;taskIcon:string;branchId:string;date:string;startTime:string|null;assignees:Assignee[];reminders:number[]}
 const emit=defineEmits<{save:[QuickSave];cancel:[];delete:[]}>()
 const form=reactive({taskCode:props.existing?.taskCode??props.defaultTask?.code??(defaultCode as TaskCode),branchId:props.existing?.branchId??props.profile.branchId??props.data.branches[0]?.id??'',date:props.existing?.date??props.defaultTask?.date??todayISO(),startTime:'06:00',selected:[] as string[],search:'',reminders:[180] as number[]})

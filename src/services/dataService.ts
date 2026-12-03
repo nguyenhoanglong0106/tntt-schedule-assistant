@@ -4,6 +4,7 @@ import { makeDemoData } from '@/services/demoData'
 import { forgetCheckin, rememberCheckin, UNDO_MINUTES, undoTokenFor } from '@/services/myCheckins'
 import type { AppData, Attendance, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
 import { normalizeVi } from '@/utils/normalize'
+import { isRetiredTask } from '@/utils/kpi'
 
 const DEMO_KEY = 'tntt-demo-data-v1'
 const DEMO_PROFILE_KEY = 'tntt-demo-profile-v1'
@@ -252,7 +253,7 @@ export async function getActivityLogs(limit=100):Promise<any[]>{
 
 export async function copyWeek(sourceWeekStart:string,targetWeekStart:string,branchId:string|null):Promise<number>{
   const data=await loadAppData();const srcEnd=new Date(new Date(`${sourceWeekStart}T12:00:00+07:00`).getTime()+6*86400000).toISOString().slice(0,10)
-  const items=data.schedules.filter(s=>s.date>=sourceWeekStart&&s.date<=srcEnd&&(!branchId||s.branchId===branchId)&&s.taskCode!=='READING'&&s.status!=='CANCELLED')
+  const items=data.schedules.filter(s=>s.date>=sourceWeekStart&&s.date<=srcEnd&&(!branchId||s.branchId===branchId)&&s.taskCode!=='READING'&&!isRetiredTask(s.taskCode)&&s.status!=='CANCELLED')
   let count=0
   for(const s of items){
     const offset=Math.round((new Date(`${s.date}T12:00:00+07:00`).getTime()-new Date(`${sourceWeekStart}T12:00:00+07:00`).getTime())/86400000)

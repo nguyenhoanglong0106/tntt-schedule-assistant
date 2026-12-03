@@ -84,13 +84,15 @@ const tips=computed(():Tip[]=>{
 
 type Section={icon:string;title:string;steps:string[];note?:string}
 const IPHONE='<b>iPhone:</b> mở web bằng Safari → Chia sẻ → <b>Thêm vào MH chính</b> (xem từng bước ở <b>Cá nhân → 📲 Cài app vào điện thoại</b>) → mở app từ biểu tượng đó rồi mới bật thông báo (iOS 16.4 trở lên).<br>Mỗi máy chỉ nhận thông báo của <b>tài khoản bật thông báo gần nhất</b> trên máy đó; đăng xuất là máy thôi nhận.'
-const AI_SECTION:Section={icon:'✨',title:'Hỏi AI',steps:[
+const aiSection=(superAdmin:boolean):Section=>({icon:'✨',title:'Hỏi AI & điểm danh nhanh',steps:[
   'Bấm <b>✨ AI</b> giữa thanh dưới, chọn một <b>gợi ý nhanh</b> hoặc gõ câu tự nhiên (<i>“Chủ nhật này ai bán kem?”</i>).',
-  'AI trả lời lịch, siêng năng, ăn sáng và <b>soạn tin</b> để bấm 📋 Sao chép gửi Zalo.',
-  'AI báo quá tải thì đợi vài giây rồi bấm <b>🔄 Thử lại</b>.']}
+  `<b>✅ Điểm danh nhanh</b>: bấm nút → <b>chọn buổi</b> công tác hoặc họp → nhập <b>người vắng</b> (<i>“An, Bình trễ, Chi có phép”</i>) hoặc bấm <b>✅ Đủ</b> → Xác nhận. ${superAdmin?'Cả Đoàn':'Ngành bạn'} mặc định có mặt.`,
+  ...(superAdmin?['<b>🛠️ Tạo công tác</b>: bấm nút → nhập <b>tên công tác</b> (hôm nay) → nhập <b>người vắng</b> (<i>“An, Bình trễ”</i>), gõ <i>“đủ”</i> nếu mọi người có mặt hoặc <i>“không”</i> để chỉ tạo. Nhiều ngày thì gõ: <i>“Tạo vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng 2”</i>.']:[]),
+  'AI luôn hiện <b>bản xem trước</b>; kiểm tra rồi bấm <b>Xác nhận</b> mới lưu.',
+  'AI còn trả lời lịch, siêng năng, ai nghỉ công tác nhiều, ăn sáng và <b>soạn tin</b> để 📋 Sao chép gửi Zalo. Báo quá tải thì đợi vài giây rồi bấm <b>🔄 Thử lại</b>.']})
 // Short, per-role guides; Ban điều hành can open the others to explain them, leaders the thư ký one
 const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
-  SUPER_ADMIN:{label:'Ban điều hành',summary:'🔑 Toàn quyền: lịch và điểm danh mọi ngành, cài đặt, tài khoản, họp tháng, ăn sáng.',sections:[
+  SUPER_ADMIN:{label:'Ban điều hành',summary:'🔑 Toàn quyền: lịch, công tác của Đoàn và điểm danh mọi ngành, cài đặt, tài khoản, họp tháng, ăn sáng.',sections:[
     {icon:'🚀',title:'Bắt đầu',steps:[
       '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b> trên từng máy.',
       'Cài sẵn <b>⏰ Giờ mặc định Ngành</b> và <b>📖 Vòng đọc sách</b> (trong Cá nhân).',
@@ -104,9 +106,15 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       '<b>🏆 Bảng siêng năng</b>: xếp hạng theo tháng / năm học; <b>📊 Báo cáo tháng</b> nhắc lúc 8:00 ngày 1.',
       '<b>Thống kê phân công → 📊 Xuất Excel cả năm</b> để lưu trữ.'],
      note:'<b>Điểm:</b> ✅ Có mặt +10 · 🔄 Làm thay +12 · ⏰ Trễ +5 · 🟡 Có phép 0 · ❌ Vắng −5.'},
+    {icon:'🛠️',title:'Công tác của Đoàn & vệ sinh',steps:[
+      '<b>Cá nhân → 🛠️ Điểm danh công tác → ＋ Tạo buổi công tác</b>: chọn <b>📅 Một ngày</b>, <b>🗓️ Nhiều ngày</b> hoặc <b>🔁 Hằng tuần</b> (vd Vệ sinh Nhà Giáo Lý mỗi CN); bấm vào ngày để bỏ ngày nghỉ.',
+      'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b> một lần cho cả các ngành. Trưởng ngành cũng điểm danh giúp được ngành mình.',
+      'Ai nghỉ (vắng hoặc có phép) <b>từ 3 buổi công tác trong tháng</b> có cảnh báo ⚠️ ở Trang chủ và trang công tác.',
+      '<b>📊 Xuất Excel</b>: năm nay, năm học, tháng này hoặc tự chọn ngày (theo ngành, theo người, cảnh báo nghỉ).']},
     {icon:'📁',title:'Họp tháng',steps:[
       '<b>📁 Họp tháng → ＋ Tạo buổi họp</b> → <b>📷 Chụp ảnh</b> / <b>📎 Thêm file</b>.',
-      '<b>✨ Tóm tắt bằng AI</b> rồi <b>🔔 Báo cho các trưởng ngành</b>; xem ai đã xem, ai chưa.']},
+      '<b>✨ Tóm tắt bằng AI</b> rồi <b>🔔 Báo cho các trưởng ngành</b>; xem ai đã xem, ai chưa.',
+      'Mở buổi họp → <b>📋 Điểm danh buổi họp</b> theo ngành; <b>📊 Báo cáo Excel điểm danh họp</b> ở đầu trang.']},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Lập <b>🍽️ Thực đơn</b> (thêm, sửa, ẩn món); các ngành chọn tới <b>23:59 thứ 6</b>.',
       '<b>7:00 thứ 7</b> nhận kết quả → <b>✅ Chốt món & báo mọi người</b> rồi đặt đồ ăn.',
@@ -116,8 +124,8 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       '<b>⏰ Giờ mặc định Ngành</b>: thêm / sửa / xóa công việc và giờ, ngày cố định của từng ngành.',
       '<b>📖 Vòng đọc sách</b>: tuần bắt đầu và ngành đọc đầu tiên.',
       'Mật khẩu thư ký ngành hiện ở trang này cho trưởng ngành ngành đó, nên <b>đừng dùng mật khẩu cá nhân</b>.']},
-    AI_SECTION]},
-  BRANCH_ADMIN:{label:'Trưởng ngành',summary:'🔑 Tạo / sửa lịch và điểm danh ngành mình, chọn món ăn sáng; xem lịch mọi ngành và tài liệu họp.',sections:[
+    aiSection(true)]},
+  BRANCH_ADMIN:{label:'Trưởng ngành',summary:'🔑 Tạo / sửa lịch và điểm danh ngành mình (cả công tác và họp của Đoàn), chọn món ăn sáng; xem lịch mọi ngành và tài liệu họp.',sections:[
     {icon:'🚀',title:'Bắt đầu',steps:[
       '<b>Nhắc việc</b> → bật <b>Thông báo điện thoại</b>.',
       'Gửi tài khoản thư ký cho thành viên: mục <b>👀 Tài khoản thư ký ngành</b> phía trên → <b>📋 Sao chép tin gửi thành viên</b> → dán vào nhóm Zalo ngành.',
@@ -134,10 +142,14 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Chọn <b>2–3 món</b> theo thứ tự thích nhất và nhập <b>số người ăn</b> trước <b>23:59 thứ 6</b>.',
       'Chưa chọn thì được nhắc lúc 19:00 (T2–T5) và 8:00 thứ 6; Ban điều hành chốt món sẽ báo cho bạn.']},
+    {icon:'🛠️',title:'Công tác của Đoàn & họp',steps:[
+      'Ban điều hành tạo các buổi công tác (vd <b>vệ sinh Nhà Giáo Lý</b> mỗi Chủ nhật). Bạn vào <b>Cá nhân → 🛠️ Điểm danh công tác</b>, bấm vào buổi → điểm danh giúp <b>ngành mình</b> (mặc định có mặt) → <b>Lưu</b>.',
+      'Điểm danh họp: <b>📁 Họp tháng</b> → mở buổi họp → <b>📋 Điểm danh buổi họp</b>.',
+      'Thành viên nghỉ <b>từ 3 buổi công tác trong tháng</b> có cảnh báo ⚠️ ở Trang chủ để bạn hỏi han.']},
     {icon:'📁',title:'Họp tháng & siêng năng',steps:[
       '<b>📁 Họp tháng</b>: xem tài liệu, ảnh biên bản và tóm tắt AI khi được báo.',
       '<b>🏆 Bảng siêng năng</b> và <b>📊 Thống kê phân công</b> để khen thưởng và chia việc đều.']},
-    AI_SECTION]},
+    aiSection(false)]},
   BRANCH_SECRETARY:{label:'Thư ký',summary:'👀 Xem lịch, nhận thông báo của ngành và tự check-in khi đã tham gia; tài khoản dùng chung cho thành viên.',sections:[
     {icon:'🚀',title:'Bắt đầu',steps:[
       'Đăng nhập trên điện thoại của mình (nhiều máy cùng lúc được).',
@@ -152,7 +164,7 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       'Mở <b>1 tiếng trước giờ bắt đầu</b> tới hết ngày. Trưởng ngành kiểm tra rồi mới tính điểm siêng năng.'],
      note:'Chỉ check-in cho <b>chính mình</b>. Bấm nhầm tên thì bấm <b>↩ Hủy</b> trong 10 phút (chỉ trên máy đã check-in). Check-in không đúng sự thật sẽ bị trưởng ngành xóa.'},
     {icon:'✨',title:'Hỏi AI',steps:[
-      'Bấm <b>✨ AI</b> → chọn gợi ý như <i>“Hôm nay có gì?”</i>, <i>“Ai đọc sách?”</i> hoặc nhờ soạn tin gửi nhóm.']},
+      'Bấm <b>✨ AI</b> → chọn gợi ý như <i>“Hôm nay có gì?”</i>, <i>“Lịch tuần sau”</i>, hoặc gõ <i>“Tuần này ai đọc sách?”</i>, nhờ soạn tin gửi nhóm.']},
     {icon:'🙏',title:'Lưu ý',steps:[
       'Tài khoản <b>chỉ xem</b>: không sửa lịch, không điểm danh hộ, không chọn món. Chỉ <b>check-in cho chính mình</b>.',
       'Cần thay đổi gì thì nhờ <b>trưởng ngành</b>.']}]},

@@ -21,10 +21,28 @@ describe('thư ký ngành', () => {
     expect(isSecretary(leader)).toBe(false)
   })
   it('is never asked to mark attendance', () => {
-    const s: any = { id: 'x', branchId: 'thieu', date: '2026-10-04', startTime: '08:00', status: 'ASSIGNED', taskCode: 'CLEANING', assignees: [{ type: 'MEMBER', memberId: 'an', label: 'An' }] }
+    const s: any = { id: 'x', branchId: 'thieu', date: '2026-10-04', startTime: '08:00', status: 'ASSIGNED', taskCode: 'ICE_CREAM', assignees: [{ type: 'MEMBER', memberId: 'an', label: 'An' }] }
     const data: any = { schedules: [s], attendance: [], members: [{ id: 'an', branchId: 'thieu', fullName: 'An', active: true }], classes: [], taskTypeBranchTimes: [] }
     expect(canMark(s, secretary)).toBe(false)
     expect(pendingAttendance(data, secretary, '2026-10-09')).toEqual([])
     expect(pendingAttendance(data, leader, '2026-10-09')).toHaveLength(1)
+  })
+})
+
+describe('vệ sinh là công tác của Đoàn', () => {
+  it('is no longer a branch task; other tasks still are', async () => {
+    const { isRetiredTask } = await import('../src/utils/kpi')
+    expect(isRetiredTask('CLEANING')).toBe(true)
+    expect(isRetiredTask('ICE_CREAM')).toBe(false)
+    expect(isRetiredTask('OFFICE_DUTY')).toBe(false)
+  })
+})
+
+describe('nhắc điểm danh không còn vệ sinh', () => {
+  it('old cleaning schedules are not asked to be marked', () => {
+    const leader = { id: 'l', fullName: 'Admin Thiếu', role: 'BRANCH_ADMIN' as const, branchId: 'thieu' }
+    const s: any = { id: 'x', branchId: 'thieu', date: '2026-11-29', startTime: '06:00', status: 'ASSIGNED', taskCode: 'CLEANING', assignees: [{ type: 'MEMBER', memberId: 'an', label: 'An' }] }
+    const data: any = { schedules: [s], attendance: [], members: [{ id: 'an', branchId: 'thieu', fullName: 'An', active: true }], classes: [], taskTypeBranchTimes: [] }
+    expect(pendingAttendance(data, leader, '2026-12-04')).toEqual([])
   })
 })

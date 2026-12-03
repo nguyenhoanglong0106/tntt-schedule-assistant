@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import EventAttendanceSheet from '@/components/EventAttendanceSheet.vue'
 import EventExportPanel from '@/components/EventExportPanel.vue'
 import { useApp } from '@/composables/useApp'
@@ -11,7 +11,7 @@ import { addDays, addMonths, todayISO, weekdayLabel } from '@/utils/date'
 import { ABSENCE_LIMIT, absenceWarnings, datesBetween, MAX_EVENT_DAYS, MAX_WEEKLY_DAYS, rate, tally, weeklyDates } from '@/utils/eventReport'
 import { canEditBranch, homeBranch, textOn } from '@/utils/roles'
 // Công tác only; meeting attendance lives with the meeting in Họp tháng & tài liệu
-const router=useRouter();const {state,refresh,isSuper,readOnly}=useApp();const today=todayISO()
+const router=useRouter();const route=useRoute();const {state,refresh,isSuper,readOnly}=useApp();const today=todayISO()
 const events=ref<OrgEvent[]>([]);const marks=ref<EventMark[]>([]);const loading=ref(true);const loadError=ref('');const toast=ref('')
 async function load(){
   loading.value=true;loadError.value=''
@@ -27,6 +27,8 @@ onMounted(async()=>{
   // Ban điều hành and branch leaders only, not the shared thư ký ngành login
   if(readOnly.value){router.replace('/profile');return}
   await load()
+  // Opened from Nhắc việc ("Cần điểm danh"): straight to that công tác
+  if(typeof route.query.open==='string'&&events.value.some(e=>e.id===route.query.open))openId.value=route.query.open
 })
 function say(msg:string){toast.value=msg;setTimeout(()=>{if(toast.value===msg)toast.value=''},3500)}
 const branches=computed(()=>state.data?.branches??[])

@@ -43,7 +43,7 @@ describe('offline attendance', () => {
     await saveAttendanceOrQueue('s1', rows); await saveAttendanceOrQueue('s2', rows)
     nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
     expect(await flushOutbox()).toBe(2)
-    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, [])
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, [], [])
     expect(outboxIds.value).toEqual([])
   })
 
@@ -73,7 +73,7 @@ describe('offline attendance', () => {
     expect(applyOutbox(withCheckins).checkins.map((c: any) => c.id)).toEqual(['c2'])
     nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
     await flushOutbox()
-    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, ['c1'])
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, ['c1'], [])
   })
 
   it('keeps check-ins settled by an earlier waiting save when re-marked', async () => {
@@ -82,7 +82,33 @@ describe('offline attendance', () => {
     await saveAttendanceOrQueue('s1', rows, ['c2'])
     nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
     await saveAttendanceOrQueue('s1', rows, ['c3'])
-    expect(saveAttendance).toHaveBeenCalledWith('s1', rows, ['c1', 'c2', 'c3'])
+    // Re-marked over waiting saves whose rows count as changed (no flag = changed), so they stay changed
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows.map(r => ({ ...r, changed: true })), ['c1', 'c2', 'c3'], [])
     expect(outboxIds.value).toEqual([])
+  })
+
+  it('only lets a save take off marks the server had when the list was first opened', async () => {
+    const serverSeen = [{ memberId: 'm1', classId: null, status: 'PRESENT' as const, isSubstitute: false }]
+    nav.onLine = false
+    await saveAttendanceOrQueue('s1', rows, [], serverSeen)
+    // Re-opened offline, the list showed the waiting save as if it were on the server
+    await saveAttendanceOrQueue('s1', rows, [], rows)
+    nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
+    await flushOutbox()
+    expect(saveAttendance).toHaveBeenCalledWith('s1', rows.map(r => ({ ...r, changed: true })), [], serverSeen)
+  })
+
+  it('keeps a person changed in a waiting save changed when the list is saved again untouched', async () => {
+    const m = (id: string, changed: boolean) => ({ memberId: id, classId: null, status: 'ABSENT' as const, isSubstitute: false, changed })
+    nav.onLine = false
+    await saveAttendanceOrQueue('s1', [m('m1', true), m('m2', false)])
+    // Re-opened: the list shows the waiting marks, so nothing looks changed
+    await saveAttendanceOrQueue('s1', [m('m1', false), m('m2', false)])
+    nav.onLine = true; saveAttendance.mockResolvedValue(undefined)
+    await flushOutbox()
+    expect(saveAttendance).toHaveBeenCalledWith('s1', [m('m1', true), m('m2', false)], [], [])
+    // The flag is for the server only, not shown as part of the marks
+    nav.onLine = false; await saveAttendanceOrQueue('s1', [m('m1', true)])
+    expect(applyOutbox(data).attendance).toEqual([{ memberId: 'm1', classId: null, status: 'ABSENT', isSubstitute: false, scheduleId: 's1' }])
   })
 })

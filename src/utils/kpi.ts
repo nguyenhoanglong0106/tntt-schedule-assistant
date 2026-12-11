@@ -129,12 +129,14 @@ export function computeScores(data: AppData, opts: { from: string; to: string; b
         sessions.push({ schedule: s, status: row?.status ?? null, isSubstitute: false, points: row ? POINTS[row.status] : 0 })
         continue
       }
+      // Marked by name: it counts even after the person moved class or was taken off the assignment, because they took part then
+      if (row) { sessions.push({ schedule: s, status: row.status, isSubstitute: false, points: POINTS[row.status] }); continue }
       // Class / whole-branch tasks count per person, but only once marked: an unmarked branch activity
       // would otherwise show as "chưa điểm danh" for everyone. Older class-level marks apply to each member.
       const inClass = s.assignees.some(a => a.type === 'CLASS' && a.classId && a.classId === member.classId)
       const inBranch = !s.assignees.length && s.branchId === member.branchId
       if (!inClass && !inBranch) continue
-      const groupRow = row ?? (inClass ? rows.find(r => r.scheduleId === s.id && r.classId === member.classId && !r.isSubstitute) : undefined)
+      const groupRow = inClass ? rows.find(r => r.scheduleId === s.id && r.classId === member.classId && !r.isSubstitute) : undefined
       if (groupRow) sessions.push({ schedule: s, status: groupRow.status, isSubstitute: false, points: POINTS[groupRow.status] })
     }
     for (const r of rows) {

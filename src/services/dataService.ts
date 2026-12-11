@@ -2,7 +2,7 @@ import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import { makeDemoData } from '@/services/demoData'
 import { forgetCheckin, rememberCheckin, UNDO_MINUTES, undoTokenFor } from '@/services/myCheckins'
-import type { AppData, Attendance, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
+import type { AppData, Attendance, AttendanceStatus, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
 import { normalizeVi } from '@/utils/normalize'
 import { isRetiredTask } from '@/utils/kpi'
 
@@ -188,21 +188,41 @@ export async function updateMember(id:string,m:MemberDetails):Promise<void>{
   if(!isSupabaseConfigured||!supabase){const d=readDemo();const x=d.members.find(y=>y.id===id);if(x)Object.assign(x,m);writeDemo(d);return}
   const {error}=await supabase.from('members').update({full_name:m.fullName,class_id:m.classId}).eq('id',id);if(error)throw error
 }
-/** Replace a schedule's attendance and mark it done (cancelled schedules keep their status).
+/** One person's mark in a save. `changed`: the leader changed it from what the list showed (unset counts as changed) */
+export type Mark=Omit<Attendance,'scheduleId'>&{changed?:boolean}
+const toRow=(r:Mark)=>({member_id:r.memberId??null,class_id:r.classId??null,status:r.status,is_substitute:r.isSubstitute,changed:r.changed??true})
+/** Saves a schedule's attendance and marks it done (cancelled schedules keep their status).
+ *  Two leaders may mark the same schedule: for each person the later *change* wins, and people the leader did not touch
+ *  keep the mark they have (the list may still show the default Có mặt). Every change goes into the history.
+ *  `seen`: the marks the list showed when opened. Only a substitute removed with ✕ (or an old class-level mark) is
+ *  taken off; someone who left the list keeps their mark.
  *  `reviewedCheckins`: the self check-ins the leader saw while marking; saving settles them, so they are removed.
  *  Only those ids, so a check-in that arrives while this save waits offline still shows up for review. */
-export async function saveAttendance(scheduleId:string,rows:Omit<Attendance,'scheduleId'>[],reviewedCheckins:string[]=[]):Promise<void>{
+export async function saveAttendance(scheduleId:string,rows:Mark[],reviewedCheckins:string[]=[],seen:Mark[]=[]):Promise<void>{
   if(!isSupabaseConfigured||!supabase){
     const d=readDemo();d.attendance=[...d.attendance.filter(a=>a.scheduleId!==scheduleId),...rows.map(r=>({...r,scheduleId}))]
     d.checkins=d.checkins.filter(c=>!reviewedCheckins.includes(c.id))
     const s=d.schedules.find(x=>x.id===scheduleId);if(s&&s.status!=='CANCELLED'){s.status='COMPLETED';s.completedAt=new Date().toISOString()}
     writeDemo(d);return
   }
+  const {error:re}=await supabase.rpc('save_schedule_attendance',{p_schedule:scheduleId,p_rows:rows.map(toRow),p_seen:seen.map(toRow),p_checkins:reviewedCheckins})
+  if(!re)return
+  // Until the 202612110001 migration runs the function is missing: save the old way (replace the whole list)
+  if(re.code!=='PGRST202')throw re
   const {error:de}=await supabase.from('attendance').delete().eq('schedule_id',scheduleId);if(de)throw de
-  if(rows.length){const {error}=await supabase.from('attendance').insert(rows.map(r=>({schedule_id:scheduleId,member_id:r.memberId??null,class_id:r.classId??null,status:r.status,is_substitute:r.isSubstitute})));if(error)throw error}
+  if(rows.length){const {error}=await supabase.from('attendance').insert(rows.map(r=>{const {changed:_,...row}=toRow(r);return{schedule_id:scheduleId,...row}}));if(error)throw error}
   const {data:{user}}=await supabase.auth.getUser()
   const {error}=await supabase.from('schedules').update({status:'COMPLETED',completed_at:new Date().toISOString(),completed_by:user?.id??null}).eq('id',scheduleId).neq('status','CANCELLED');if(error)throw error
   if(reviewedCheckins.length){const {error:ce}=await supabase.from('attendance_checkins').delete().in('id',reviewedCheckins);if(ce)throw ce}
+}
+/** One change of one person's mark: old null = newly marked, new null = taken off the list */
+export interface AttendanceChange { targetName:string; oldStatus:AttendanceStatus|null; newStatus:AttendanceStatus|null; oldSubstitute:boolean|null; newSubstitute:boolean|null; by:string|null; at:string }
+/** Who marked what on a schedule, newest first. Empty in the demo, and before the 202612110001 migration runs. */
+export async function loadAttendanceHistory(scheduleId:string):Promise<AttendanceChange[]>{
+  if(!isSupabaseConfigured||!supabase)return[]
+  const {data,error}=await supabase.from('attendance_history').select('target_name,old_status,new_status,old_substitute,new_substitute,changed_by_name,changed_at').eq('schedule_id',scheduleId).order('changed_at',{ascending:false}).order('target_name').limit(500)
+  if(error){if(error.code==='PGRST205')return[];throw error}
+  return(data??[]).map((x:any)=>({targetName:x.target_name,oldStatus:x.old_status,newStatus:x.new_status,oldSubstitute:x.old_substitute,newSubstitute:x.new_substitute,by:x.changed_by_name,at:x.changed_at}))
 }
 /** A member checks in for a schedule today (thư ký login); the server checks the branch, the day and the time window.
  *  This phone keeps the undo token so it can take the check-in back for a few minutes; the leader gets a push. */

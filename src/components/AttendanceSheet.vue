@@ -2,8 +2,10 @@
 import { computed, ref } from 'vue'
 import { useApp } from '@/composables/useApp'
 import { saveAttendanceOrQueue } from '@/services/attendanceOutbox'
+import { loadAttendanceHistory } from '@/services/dataService'
 import type { AppData, Attendance, AttendanceStatus, Schedule } from '@/types'
 import { groupMembersOf, isGroupTask, POINTS, STATUS_META, SUBSTITUTE_POINTS, timeOf, vnTime } from '@/utils/kpi'
+import { describeChange, groupHistory, historyTime, type HistorySave } from '@/utils/attendanceHistory'
 import { normalizeVi } from '@/utils/normalize'
 const props=defineProps<{schedule:Schedule;data:AppData}>()
 const emit=defineEmits<{close:[];saved:[]}>()
@@ -62,13 +64,31 @@ const absentCount=computed(()=>rows.value.filter(r=>r.status==='EXCUSED'||r.stat
 function addSub(){if(!pick.value)return;subs.value.push({memberId:pick.value,status:'PRESENT'});pick.value=''}
 function allPresent(list:Row[]=rows.value){list.forEach(r=>r.status='PRESENT')}
 const busy=ref(false);const error=ref('')
+// Two leaders may mark the same schedule: for each person the later change wins, and people this leader did not
+// touch keep the mark they have (another leader may have saved after this list was opened, still showing Có mặt).
+// The history shows who marked what. What the list showed when opened decides what counts as touched.
+const startRow=new Map(list.map(r=>[r.key,r.status]))
+// From the server only: a check-in pre-added as a substitute is the leader confirming it, so it counts as changed
+const startSub=new Map(existing.filter(e=>e.isSubstitute&&e.memberId).map(e=>[e.memberId!,e.status==='LATE'?'LATE':'PRESENT']))
+// The marks the server had when opened: only a substitute among them removed with ✕ is taken off
+const shownMarks=existing.map(({scheduleId:_,...a})=>a)
+// Loaded only when opened: it needs signal and is rarely looked at
+const history=ref<HistorySave[]|null>(null);const historyOpen=ref(false);const historyBusy=ref(false);const historyError=ref('')
+async function toggleHistory(){
+  historyOpen.value=!historyOpen.value
+  if(!historyOpen.value||history.value||historyBusy.value)return
+  historyBusy.value=true;historyError.value=''
+  try{history.value=groupHistory(await loadAttendanceHistory(props.schedule.id))}
+  catch(e:any){historyError.value=e?.message??'Không tải được lịch sử';historyOpen.value=false}
+  finally{historyBusy.value=false}
+}
 async function save(){
   busy.value=true;error.value=''
   try{
     const result=await saveAttendanceOrQueue(props.schedule.id,[
-      ...rows.value.map(r=>({memberId:r.memberId,classId:r.classId,status:r.status,isSubstitute:false})),
-      ...subs.value.map(s=>({memberId:s.memberId,classId:null,status:s.status as AttendanceStatus,isSubstitute:true})),
-    ],checks.map(c=>c.id))
+      ...rows.value.map(r=>({memberId:r.memberId,classId:r.classId,status:r.status,isSubstitute:false,changed:r.status!==startRow.get(r.key)})),
+      ...subs.value.map(s=>({memberId:s.memberId,classId:null,status:s.status as AttendanceStatus,isSubstitute:true,changed:s.status!==startSub.get(s.memberId)})),
+    ],checks.map(c=>c.id),shownMarks)
     // No signal: it is kept on the phone and sent later; show it as marked right away
     if(result==='queued')useApp().applyPending()
     emit('saved')
@@ -99,6 +119,15 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
   <div v-for="(s,i) in subs" :key="s.memberId" class="sub-row"><span>{{nameOf(s.memberId)}}<span v-if="checkedAt(s.memberId)" class="ci">🙋 Tự check-in {{checkedAt(s.memberId)}}</span></span><div class="seg small"><button :class="{on:s.status==='PRESENT'}" :style="{'--c':STATUS_META.PRESENT.color}" @click="s.status='PRESENT'">✅ Có mặt</button><button :class="{on:s.status==='LATE'}" :style="{'--c':STATUS_META.LATE.color}" @click="s.status='LATE'">⏰ Trễ</button></div><button class="rm" @click="subs.splice(i,1)">✕</button></div>
   <div class="add-sub"><select v-model="pick"><option value="">{{absentCount?'Chọn người đến làm thay…':'Chọn người làm thay (nếu có)…'}}</option><option v-for="m in candidates" :key="m.id" :value="m.id">{{m.fullName}}</option></select><button :disabled="!pick" @click="addSub">＋ Thêm</button></div>
 </div>
+<div v-if="wasMarked" class="history">
+  <button class="history-toggle" :disabled="historyBusy" @click="toggleHistory">🕘 Lịch sử điểm danh <span>{{historyBusy?'Đang tải…':historyOpen?'▲':'▼'}}</span></button>
+  <p v-if="historyError" class="err">{{historyError}}</p>
+  <template v-if="historyOpen&&history">
+    <p v-if="!history.length" class="empty">Chưa có lịch sử (lịch sử được ghi từ bản cập nhật này trở đi).</p>
+    <div v-for="h in history" :key="h.at+h.by" class="save"><div class="save-head"><b>{{h.by}}</b><span>{{historyTime(h.at)}}</span></div>
+      <div v-for="(c,i) in h.changes" :key="i" class="change"><span>{{c.targetName}}</span><span>{{describeChange(c)}}</span></div></div>
+  </template>
+</div>
 </div>
 <div class="foot"><p v-if="error" class="err">{{error}}</p>
 <button class="primary-btn" :disabled="busy" @click="save">{{busy?'Đang lưu…':wasMarked?'💾 Cập nhật điểm danh':'💾 Lưu điểm danh'}}</button></div>
@@ -121,6 +150,9 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 .note{margin:0;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;border-radius:12px;padding:8px 10px;font-size:.76rem;line-height:1.45;font-weight:600}.search{width:100%;min-width:0;border:1px solid #dbe3ee;border-radius:12px;padding:9px 11px;font-size:16px;background:#fff}
 .group{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-weight:900;font-size:.86rem;color:#334155}.group small{color:#64748b;font-weight:700}.group button{flex:none;border:1px solid #bbf7d0;background:#f0fdf4;color:#15803d;border-radius:999px;padding:4px 9px;font-weight:800;font-size:.72rem}.empty{margin:0;color:#64748b;font-size:.82rem;text-align:center}
 .err{margin:0;color:#b91c1c;font-weight:700;font-size:.82rem}
+.history{border:1px solid #e7edf5;border-radius:14px;padding:4px 10px;display:grid;gap:8px}.history-toggle{border:0;background:none;padding:6px 0;display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:.86rem;color:#334155}.history-toggle span{color:#94a3b8;font-size:.75rem}
+.save{border-top:1px solid #eef2f7;padding:8px 0 4px;display:grid;gap:4px}.save-head{display:flex;justify-content:space-between;gap:8px;font-size:.8rem;color:#334155}.save-head span{color:#64748b;font-weight:700;white-space:nowrap}
+.change{display:flex;justify-content:space-between;gap:10px;font-size:.78rem;color:#475569}.change span:first-child{font-weight:700;color:#0f172a;min-width:0;overflow-wrap:anywhere}.change span:last-child{text-align:right}
 .ci{display:inline-block;margin-left:6px;background:#f5f3ff;border:1px solid #ddd6fe;color:#6d28d9;border-radius:999px;padding:1px 7px;font-size:.7rem;font-weight:800;white-space:nowrap;vertical-align:middle}
 .checkin-note{background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:8px 10px;display:grid;gap:7px}.checkin-note p{margin:0;color:#4c1d95;font-size:.76rem;line-height:1.45;font-weight:600}.checkin-note button{justify-self:start;border:1px solid #c4b5fd;background:#fff;color:#6d28d9;border-radius:999px;padding:6px 10px;font-weight:800;font-size:.76rem}
 </style>

@@ -100,6 +100,8 @@ const mapSection=(role:Role):Section=>({icon:'🧭',title:'App có gì, ở đâ
   role==='SUPER_ADMIN'?'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 📁 Họp tháng, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê &amp; báo cáo (cả <b>Xuất Excel</b>), ⚙️ Cài đặt, 📦 Phiên bản.'
     :role==='BRANCH_ADMIN'?'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 📁 Họp tháng, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê &amp; báo cáo (cả <b>Xuất Excel</b>), 📦 Phiên bản.'
     :'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê, 📦 Phiên bản.']})
+const TWO_MARKERS='Hai người cùng điểm danh một buổi phân công: em nào bạn <b>bấm đổi</b> thì lấy theo bạn (ai đổi sau cùng được giữ), em bạn không bấm vào thì giữ điểm danh đã có. Em đã chuyển lớp hay nghỉ vẫn giữ điểm buổi cũ; bỏ người làm thay thì bấm <b>✕</b>.'
+const HISTORY='Ai điểm gì, lúc nào: mở buổi đã điểm danh → <b>🕘 Lịch sử điểm danh</b> ở cuối bảng.'
 const ATTENDANCE_NOTE='<b>Điểm siêng năng</b> (lịch phân công): ✅ Có mặt +10 · 🔄 Làm thay +12 · ⏰ Trễ +5 · 🟡 Có phép 0 · ❌ Vắng −5. Nghỉ <b>từ 3 buổi công tác</b> trong tháng (vắng hoặc có phép) bị cảnh báo ⚠️.'
 // Short, per-role guides following the bottom bar (Trang chủ · Lịch · Điểm danh · AI · Nhắc việc · Cá nhân);
 // Ban điều hành can open the others to explain them, leaders the thư ký one
@@ -116,7 +118,8 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
     {icon:'📋',title:'Điểm danh',steps:[
       '<b>📋 Điểm danh</b> (thanh dưới) có 3 tab: <b>Phân công</b> (lịch các ngành, duyệt 🙋 check-in, điểm danh bù) · <b>Công tác</b> · <b>Họp</b>.',
       'Tab <b>Công tác → ＋ Tạo buổi công tác</b>: <b>📅 Một ngày</b>, <b>🗓️ Nhiều ngày</b> hoặc <b>🔁 Hằng tuần</b> (vd vệ sinh mỗi CN); bấm vào ngày để bỏ ngày nghỉ.',
-      'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b>. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.'],
+      'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b>. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.',
+      TWO_MARKERS,HISTORY],
      note:ATTENDANCE_NOTE},
     {icon:'📊',title:'Thống kê & báo cáo',steps:[
       '<b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>: <b>🏆 Siêng năng</b> (xếp hạng, 📊 báo cáo tháng nhắc lúc 8:00 ngày 1) · <b>📊 Phân công</b> · <b>📥 Xuất Excel</b>.',
@@ -143,7 +146,8 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
     {icon:'📋',title:'Điểm danh',steps:[
       '<b>📋 Điểm danh</b> (thanh dưới): tab <b>Phân công</b> cho lịch ngành mình, <b>Công tác</b> và <b>Họp</b> của Đoàn (bạn điểm danh giúp ngành mình). Mặc định có mặt, chỉ đổi người trễ / vắng → <b>Lưu</b>.',
       'Thành viên <b>tự check-in</b> qua tài khoản thư ký → tab Phân công → <b>🙋 Chờ duyệt check-in</b>: sửa nếu cần rồi Lưu; check-in sai thì bấm <b>🗑</b>.',
-      'Quên thì <b>21:00</b> app nhắc; điểm danh bù trong tab Phân công. Mất sóng vẫn lưu được. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.'],
+      'Quên thì <b>21:00</b> app nhắc; điểm danh bù trong tab Phân công. Mất sóng vẫn lưu được. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.',
+      TWO_MARKERS,HISTORY],
      note:ATTENDANCE_NOTE},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[
       'Chọn <b>2–3 món</b> theo thứ tự thích nhất và nhập <b>số người ăn</b> trước <b>23:59 thứ 6</b>.',

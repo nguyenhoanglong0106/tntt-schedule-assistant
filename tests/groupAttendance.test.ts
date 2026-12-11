@@ -47,4 +47,10 @@ describe('class / whole-branch attendance', () => {
     expect(pointsOf(data, 'm1').points).toBe(5)
     expect(pointsOf(data, 'm2').points).toBe(5)
   })
+
+  it('a person marked by name keeps the points after moving to another class', () => {
+    const moved = { ...base, members: base.members.map((m: any) => m.id === 'm1' ? { ...m, classId: null } : m) }
+    const data = { ...moved, schedules: [classTask], attendance: [{ scheduleId: 's1', memberId: 'm1', classId: null, status: 'PRESENT', isSubstitute: false }] }
+    expect(pointsOf(data, 'm1').points).toBe(10)
+  })
 })

@@ -62,6 +62,12 @@ const isImage=(f:MeetingFile)=>!!f.mime?.startsWith('image/')
 const images=(m:Meeting)=>m.files.filter(isImage)
 const docs=(m:Meeting)=>m.files.filter(f=>!isImage(f))
 function icon(f:MeetingFile){const n=f.name.toLowerCase();return /\.docx?$/.test(n)?'📝':/\.pdf$/.test(n)?'📕':/\.xlsx?$/.test(n)?'📊':/\.pptx?$/.test(n)?'📽️':'📄'}
+// Word/Excel/PowerPoint: iPhone (app ngoài màn hình chính) mở link gốc thì treo trang trắng,
+// nên mở qua trình xem của Microsoft. PDF và các file khác vẫn mở link gốc.
+const OFFICE=/\.(docx?|xlsx?|pptx?)$/i
+const isOffice=(f:MeetingFile)=>OFFICE.test(f.name)
+const openHref=(f:MeetingFile)=>!f.url?undefined:isOffice(f)?`https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(f.url)}`:f.url
+const downloadHref=(f:MeetingFile)=>f.url?`${f.url}${f.url.includes('?')?'&':'?'}download=${encodeURIComponent(f.name)}`:undefined
 const size=(b:number|null)=>b==null?'':b<1024*1024?`${Math.max(1,Math.round(b/1024))} KB`:`${(b/1024/1024).toFixed(1)} MB`
 const seen=(m:Meeting)=>m.viewers?.filter(v=>v.viewedAt)??[]
 const unseen=(m:Meeting)=>m.viewers?.filter(v=>!v.viewedAt)??[]
@@ -162,7 +168,7 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
       <p class="ai-note">AI có thể đọc sai chữ viết tay. Khi cần chính xác, hãy xem tài liệu gốc bên dưới.</p>
     </div>
     <div v-if="images(m).length" class="thumbs"><button v-for="(f,i) in images(m)" :key="f.id" class="thumb" @click="viewer={list:images(m),i}"><img v-if="f.url" :src="f.url" :alt="f.name" loading="lazy"/><span v-else>🖼️</span><span v-if="isSuper" class="rm" role="button" @click.stop="removeFile(f)">✕</span></button></div>
-    <div v-if="docs(m).length" class="docs"><div v-for="f in docs(m)" :key="f.id" class="doc"><a :href="f.url??undefined" target="_blank" rel="noopener" :class="{off:!f.url}"><span class="ic">{{icon(f)}}</span><span class="dn"><b>{{f.name}}</b><small>{{size(f.size)}} · bấm để mở</small></span></a><button v-if="isSuper" class="rm-doc" @click="removeFile(f)">✕</button></div></div>
+    <div v-if="docs(m).length" class="docs"><div v-for="f in docs(m)" :key="f.id" class="doc"><a :href="openHref(f)" target="_blank" rel="noopener" :class="{off:!f.url}"><span class="ic">{{icon(f)}}</span><span class="dn"><b>{{f.name}}</b><small>{{size(f.size)}} · bấm để xem</small></span></a><a v-if="f.url&&isOffice(f)" class="dl-doc" :href="downloadHref(f)" title="Tải file về máy">⬇️</a><button v-if="isSuper" class="rm-doc" @click="removeFile(f)">✕</button></div></div>
     <p v-if="!m.files.length" class="subtle">Chưa có tài liệu.</p>
     <template v-if="isSuper">
       <div class="upload">
@@ -233,6 +239,7 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
 .docs{display:grid;gap:6px}.doc{display:flex;align-items:center;gap:6px}
 .doc a{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-decoration:none;color:#0f172a;border:1px solid #e2e8f0;border-radius:12px;padding:9px 10px;background:#fff}.doc a.off{opacity:.5;pointer-events:none}
 .ic{font-size:1.4rem;flex:none}.dn{display:grid;min-width:0}.dn b{font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dn small{font-size:.72rem;color:#64748b;font-weight:600}
+.doc a.dl-doc{flex:none;display:grid;place-items:center;gap:0;padding:0;border:0;background:#eff6ff;border-radius:10px;width:34px;height:34px}
 .rm-doc{flex:none;border:0;background:#fef2f2;color:#b91c1c;border-radius:10px;width:34px;height:34px}
 .upload{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .up-btn{display:flex;align-items:center;justify-content:center;gap:6px;border:1px dashed #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:12px;padding:11px 6px;font-weight:800;font-size:.86rem;cursor:pointer}

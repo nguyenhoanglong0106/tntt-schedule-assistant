@@ -15,6 +15,12 @@ export function reloadForNewVersion(path?: string): boolean {
   return true
 }
 
+/** A text field has focus: the person is typing, so the page must not reload or be covered */
+export function isTyping(): boolean {
+  const el = document.activeElement
+  return !!el && el.matches('textarea,select,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=range]):not([type=file])')
+}
+
 async function latestVersion(): Promise<string | null> {
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' })
@@ -46,11 +52,13 @@ export function useUpdateChecker() {
     return false
   }
 
-  // Coming back to the app (from Zalo, the home screen…) is the safe moment: nothing is half-typed,
-  // so a found update applies right away instead of waiting for a tap
+  // Coming back to the app (from the home screen…) is usually a safe moment, so a found update applies
+  // right away instead of waiting for a tap. Not on the login page: people go to Zalo to copy their
+  // password and come back to type it, and a reload then closed the keyboard under their finger.
+  // Not while a field has focus either (picking a saved password also hides the page for a moment).
   async function onVisible() {
     if (document.visibilityState !== 'visible') return
-    if (await checkUpdate()) applyUpdate()
+    if (await checkUpdate() && !isTyping() && location.pathname !== '/login') applyUpdate()
   }
 
   onMounted(() => {

@@ -6,11 +6,14 @@ import InstallAppSheet from '@/components/InstallAppSheet.vue'
 import SparkleLayer from '@/components/SparkleLayer.vue'
 import { useApp } from '@/composables/useApp'
 import { useInstallApp, wantsInstall } from '@/composables/useInstallApp'
-import { useUpdateChecker } from '@/composables/useUpdateChecker'
+import { isTyping, useUpdateChecker } from '@/composables/useUpdateChecker'
 import { flushOutbox, outboxError, outboxIds } from '@/services/attendanceOutbox'
 const route=useRoute();const{state,refresh}=useApp();const showNav=computed(()=>route.meta.hideNav!==true)
 const{updateAvailable,updating,updateError,checkUpdate,applyUpdate}=useUpdateChecker()
 const cancelUpdate=ref(false)
+// The update banner reloads the page wherever it is tapped. While the keyboard is up (Android and Zalo shrink the
+// screen to the part above it) it could sit on the field being typed in, so it waits until no field has focus.
+const typing=ref(false);const onFocusChange=()=>setTimeout(()=>{typing.value=isTyping()})
 // Opened from the install QR code (?install): show how to install on whatever page the visit lands
 const{installed}=useInstallApp();const closeInstall=()=>{wantsInstall.value=false}
 async function handleUpdate(){
@@ -34,19 +37,20 @@ onMounted(()=>{
   refresh();checkUpdate();sync()
   window.addEventListener('online',goOnline);window.addEventListener('offline',goOffline)
   document.addEventListener('visibilitychange',onVisible)
+  document.addEventListener('focusin',onFocusChange);document.addEventListener('focusout',onFocusChange)
   // Weak signal can report "online" while requests still fail, so keep retrying while something waits
   timer=setInterval(sync,30_000)
   // Load the attendance screen now so it still opens later without signal
   import('@/views/AttendanceView.vue').catch(()=>undefined)
 })
-onBeforeUnmount(()=>{window.removeEventListener('online',goOnline);window.removeEventListener('offline',goOffline);document.removeEventListener('visibilitychange',onVisible);clearInterval(timer)})
+onBeforeUnmount(()=>{window.removeEventListener('online',goOnline);window.removeEventListener('offline',goOffline);document.removeEventListener('visibilitychange',onVisible);document.removeEventListener('focusin',onFocusChange);document.removeEventListener('focusout',onFocusChange);clearInterval(timer)})
 </script>
 <template><div class="app-shell"><SparkleLayer/>
 <div v-if="outboxError" class="net-bar err"><span>⚠️ {{outboxError}}</span><button @click="outboxError=''">✕</button></div>
 <div v-else-if="outboxIds.length" class="net-bar wait"><span>⏳ {{outboxIds.length}} buổi điểm danh đang chờ gửi{{online?'':' · sẽ tự gửi khi có mạng'}}</span><button v-if="online" :disabled="sending" @click="sync">{{sending?'Đang gửi…':'Gửi ngay'}}</button></div>
 <div v-else-if="!online||state.offline" class="net-bar off"><span>📶 Đang mất mạng{{savedAt?` · dữ liệu lúc ${savedAt}`:''}}</span></div>
 <main :class="{'with-nav':showNav,fill:route.meta.fill===true}"><RouterView/></main><BottomNav v-if="showNav"/>
-<div v-if="updateAvailable&&!updating&&!cancelUpdate" class="update-banner" @click="handleUpdate">
+<div v-if="updateAvailable&&!updating&&!cancelUpdate&&!typing" class="update-banner" @click="handleUpdate">
   <span>✨ Có bản cập nhật mới</span>
   <button class="update-btn">Cập nhật</button>
 </div>

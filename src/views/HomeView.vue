@@ -23,7 +23,7 @@ const bfWeek=upcomingBreakfast(today);const bf=ref<Awaited<ReturnType<typeof bre
 // Members who already missed ABSENCE_LIMIT công tác this month (leaders and Ban điều hành; the thư ký login cannot read them)
 const misses=ref<Awaited<ReturnType<typeof monthWorkMisses>>|null>(null)
 onMounted(()=>{refresh();latestUnseenMeeting().then(m=>newMeeting.value=m).catch(()=>undefined);breakfastGlance(bfWeek).then(g=>bf.value=g).catch(()=>undefined);monthWorkMisses(today.slice(0,7)).then(r=>misses.value=r).catch(()=>undefined)})
-const absentees=computed(()=>{const p=state.profile;if(!misses.value||!p||readOnly.value)return 0;return absenceWarnings(misses.value.events,misses.value.marks).filter(w=>p.role==='SUPER_ADMIN'||w.branchId===p.branchId).length})
+const absentees=computed(()=>{const p=state.profile;if(!misses.value||!p||readOnly.value||p.role!=='SUPER_ADMIN')return 0;return absenceWarnings(misses.value.events,misses.value.marks).length})
 const bfBanner=computed(()=>{
   const g=bf.value,p=state.profile;if(!g?.menu||!p)return null
   const dm=(d:string)=>`${d.slice(8,10)}/${d.slice(5,7)}`,st=g.status?.status??'OPEN'
@@ -40,7 +40,7 @@ const monthDays=computed(()=>datesOfMonth(monthCursor.value))
 function readingBranchOf(d:string){return state.data&&isReadingDay(d)?readingBranchForDate(d,state.data.rotation,state.data.branches):undefined}
 const selectedSchedules=computed(()=>state.data?.schedules.filter(s=>s.date===selectedDate.value&&(!readOnly.value||s.branchId===state.profile?.branchId)).sort((a,b)=>(a.startTime||'99:99').localeCompare(b.startTime||'99:99'))??[])
 function branchOf(s:Schedule){return state.data?.branches.find(b=>b.id===s.branchId)}
-const toMark=computed(()=>state.data&&state.profile?pendingAttendance(state.data,state.profile,today).length:0)
+const toMark=computed(()=>state.data&&state.profile?pendingAttendance(state.data,state.profile,today,0).length:0)
 // Leaders: self check-ins waiting for review. Thư ký (members): today's sessions open for check-in
 const toReview=computed(()=>state.data&&state.profile?pendingCheckins(state.data,state.profile).reduce((n,x)=>n+x.checkins.length,0):0)
 const canCheckIn=computed(()=>!!state.data&&readOnly.value&&state.data.schedules.some(s=>s.branchId===state.profile?.branchId&&hasPeople(s,state.data!)&&checkinWindow(s,state.data!,today)==='open'))
@@ -50,8 +50,8 @@ const canCheckIn=computed(()=>!!state.data&&readOnly.value&&state.data.schedules
 <button v-if="bfBanner" class="mark-banner" :class="bfBanner.todo?'food':'meal'" @click="router.push('/breakfast')"><span>{{bfBanner.text}} <b>{{bfBanner.bold}}</b></span><span class="go">{{bfBanner.go}}</span></button>
 <button v-if="canCheckIn" class="mark-banner checkin" @click="router.push('/checkin')"><span>🙋 Đã tham gia công việc hôm nay? <b>Check-in</b> để trưởng ngành ghi nhận</span><span class="go">Check-in ›</span></button>
 <button v-if="absentees" class="mark-banner absent" @click="router.push('/attendance?tab=cong-tac')"><span>⚠️ <b>{{absentees}}</b> người đã nghỉ công tác từ {{ABSENCE_LIMIT}} lần trong tháng {{Number(today.slice(5,7))}}</span><span class="go">Xem ›</span></button>
-<button v-if="toReview" class="mark-banner checkin" @click="router.push('/attendance')"><span>🙋 Có <b>{{toReview}}</b> lượt tự check-in chờ duyệt</span><span class="go">Duyệt ›</span></button>
-<button v-if="toMark" class="mark-banner"@click="router.push('/attendance')"><span>📋 Có <b>{{toMark}}</b> công việc chưa điểm danh</span><span class="go">Điểm danh ›</span></button>
+<button v-if="toReview" class="mark-banner checkin" @click="router.push('/attendance/schedules')"><span>🙋 Có <b>{{toReview}}</b> lượt tự check-in chờ duyệt</span><span class="go">Duyệt ›</span></button>
+<button v-if="toMark" class="mark-banner" @click="router.push('/attendance/schedules')"><span>📋 Có <b>{{toMark}}</b> công việc hôm nay chưa điểm danh</span><span class="go">Điểm danh ›</span></button>
 <template v-if="!readOnly"><h2 class="tight">Cần xử lý</h2><div v-if="needsAttention" class="warning">⚠️ Còn {{needsAttention}} ngày đọc sách chưa có người phụ trách trong tuần này.</div><div v-else class="surface">✅ Phân công đọc sách tuần này đã đầy đủ.</div></template>
 <section class="surface month-card">
 <div class="month-head"><button class="icon-btn" @click="monthCursor=addMonths(monthCursor,-1)">‹</button><strong>{{monthLabel(monthCursor)}}</strong><button class="icon-btn" @click="monthCursor=addMonths(monthCursor,1)">›</button></div>

@@ -9,8 +9,8 @@ const readDemo = (): DemoStore => { try { return JSON.parse(localStorage.getItem
 const writeDemo = (d: DemoStore) => localStorage.setItem(DEMO_KEY, JSON.stringify(d))
 
 // A request returns at most 1000 rows; a year of events across five branches is several thousand marks
-const EVENT_COLS = 'id,kind,title,event_date,notes,created_at,meeting_id'
-const toEvent = (e: any): OrgEvent => ({ id: e.id, kind: e.kind, title: e.title, date: e.event_date, notes: e.notes, createdAt: e.created_at, meetingId: e.meeting_id ?? null })
+const EVENT_COLS = 'id,kind,title,event_date,start_time,notes,created_at,meeting_id,branch_id'
+const toEvent = (e: any): OrgEvent => ({ id: e.id, kind: e.kind, title: e.title, date: e.event_date, startTime: e.start_time?.slice(0,5) ?? null, notes: e.notes, createdAt: e.created_at, meetingId: e.meeting_id ?? null, branchId: e.branch_id ?? null })
 const PAGE = 1000
 async function allMarks(): Promise<any[]> {
   const out: any[] = []
@@ -59,16 +59,16 @@ export async function monthWorkMisses(month: string): Promise<{ events: OrgEvent
   }
 }
 
-export async function saveEvent(input: { id?: string; kind: EventKind; title: string; date: string; notes: string | null }): Promise<string> {
+export async function saveEvent(input: { id?: string; kind: EventKind; title: string; date: string; startTime?: string | null; notes: string | null; branchId?: string | null }): Promise<string> {
   if (!isSupabaseConfigured || !supabase) {
     const d = readDemo()
     const existing = d.events.find(e => e.id === input.id)
-    if (existing) { Object.assign(existing, { kind: input.kind, title: input.title, date: input.date, notes: input.notes }); writeDemo(d); return existing.id }
+    if (existing) { Object.assign(existing, { kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null }); writeDemo(d); return existing.id }
     const id = crypto.randomUUID()
-    d.events.push({ id, kind: input.kind, title: input.title, date: input.date, notes: input.notes, createdAt: new Date().toISOString() })
+    d.events.push({ id, kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null, createdAt: new Date().toISOString() })
     writeDemo(d); return id
   }
-  const row = { kind: input.kind, title: input.title, event_date: input.date, notes: input.notes }
+  const row = { kind: input.kind, title: input.title, event_date: input.date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_id: input.kind === 'WORK' ? input.branchId ?? null : null }
   const { data, error } = input.id
     ? await supabase.from('org_events').update(row).eq('id', input.id).select('id').single()
     : await supabase.from('org_events').insert(row).select('id').single()
@@ -77,16 +77,16 @@ export async function saveEvent(input: { id?: string; kind: EventKind; title: st
 }
 
 /** One event per date, same kind/title/notes (a công tác lasting several days); each day is marked on its own */
-export async function createEvents(input: { kind: EventKind; title: string; notes: string | null }, dates: string[]): Promise<string[]> {
+export async function createEvents(input: { kind: EventKind; title: string; startTime?: string | null; notes: string | null; branchId?: string | null }, dates: string[]): Promise<string[]> {
   if (!dates.length) return []
   if (!isSupabaseConfigured || !supabase) {
     const d = readDemo(); const now = new Date().toISOString()
-    const created = dates.map(date => ({ id: crypto.randomUUID(), kind: input.kind, title: input.title, date, notes: input.notes, createdAt: now }))
+    const created = dates.map(date => ({ id: crypto.randomUUID(), kind: input.kind, title: input.title, date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null, createdAt: now }))
     d.events.push(...created); writeDemo(d); return created.map(e => e.id)
   }
   // A single insert: either every day is created or none
   const { data, error } = await supabase.from('org_events')
-    .insert(dates.map(date => ({ kind: input.kind, title: input.title, event_date: date, notes: input.notes }))).select('id')
+    .insert(dates.map(date => ({ kind: input.kind, title: input.title, event_date: date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_id: input.kind === 'WORK' ? input.branchId ?? null : null }))).select('id')
   if (error) throw error
   return (data ?? []).map(r => r.id)
 }
@@ -99,15 +99,41 @@ export async function deleteEvent(id: string): Promise<void> {
   if (error) throw error
 }
 
-/** Saves (adds or overwrites) these members' marks for the event; members left out keep what they had */
-export async function saveEventMarks(eventId: string, rows: { memberId: string; memberName: string; branchId: string; status: AttendanceStatus }[]): Promise<void> {
-  if (!rows.length) return
+/** Clears one branch's attendance for one event. Existing row-level policies authorize the deletion. */
+export async function clearEventBranchMarks(eventId: string, branchId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    const demo = readDemo()
+    demo.marks = demo.marks.filter(mark => mark.eventId !== eventId || mark.branchId !== branchId)
+    writeDemo(demo)
+    return
+  }
+  const { count, error } = await supabase.from('org_event_attendance').delete({ count: 'exact' })
+    .eq('event_id', eventId).eq('branch_id', branchId)
+  if (error) throw error
+  if (count !== 0) return
+
+  // RLS can make a forbidden DELETE affect zero rows without returning an error.
+  const remaining = await supabase.from('org_event_attendance').select('member_id', { count: 'exact', head: true })
+    .eq('event_id', eventId).eq('branch_id', branchId)
+  if (remaining.error) throw remaining.error
+  if (remaining.count) throw new Error('Bạn không có quyền bỏ điểm danh của ngành này.')
+}
+
+/** Saves these marks; removeMemberIds is used when an individually-added helper is removed. */
+export async function saveEventMarks(eventId: string, rows: { memberId: string; memberName: string; branchId: string; status: AttendanceStatus }[], removeMemberIds: string[] = []): Promise<void> {
+  if (!rows.length && !removeMemberIds.length) return
   if (!isSupabaseConfigured || !supabase) {
     const d = readDemo()
-    const keep = d.marks.filter(m => m.eventId !== eventId || !rows.some(r => r.memberId === m.memberId))
+    const changed = new Set([...rows.map(r => r.memberId), ...removeMemberIds])
+    const keep = d.marks.filter(m => m.eventId !== eventId || !changed.has(m.memberId))
     d.marks = [...keep, ...rows.map(r => ({ eventId, ...r }))]
     writeDemo(d); return
   }
+  if (removeMemberIds.length) {
+    const { error } = await supabase.from('org_event_attendance').delete().eq('event_id', eventId).in('member_id', removeMemberIds)
+    if (error) throw error
+  }
+  if (!rows.length) return
   const now = new Date().toISOString()
   const { error } = await supabase.from('org_event_attendance').upsert(
     rows.map(r => ({ event_id: eventId, member_id: r.memberId, branch_id: r.branchId, status: r.status, marked_at: now })),

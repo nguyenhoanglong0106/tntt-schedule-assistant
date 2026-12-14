@@ -91,6 +91,11 @@ async function clearBallot(){
   const b=ballotBranch.value;if(!b||!confirm(`Xoá lựa chọn của ngành ${branchOf(b)?.name??''}?`))return
   try{await saveBallot(week.value,b,[],null);await load();say('Đã xoá lựa chọn')}catch(e:any){say(errMsg(e,'Không xoá được'))}
 }
+async function clearBranchBallot(branchId:string){
+  const name=branchOf(branchId)?.name??''
+  if(!isSuper.value||!confirm(`Xoá lượt chọn món của ngành ${name}?`))return
+  try{await saveBallot(week.value,branchId,[],null);await load();say(`Đã xoá lựa chọn của ngành ${name}`)}catch(e:any){say(errMsg(e,'Không xoá được'))}
+}
 const fmtTime=(iso:string)=>{const d=new Date(iso);return`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`}
 
 // ── Ban điều hành: chốt món / nghỉ / mở lại ─────────────────────────────────
@@ -211,6 +216,7 @@ const hiddenItems=computed(()=>data.value?.items.filter(i=>!i.active)??[])
         <span v-if="ballotOf(b.id)" class="br-picks"><span v-for="(id,i) in ballotOf(b.id)!.itemIds" :key="id">{{circled(i+1)}} {{itemName(id)}}</span></span>
         <span v-else class="br-miss">Chưa chọn</span>
         <span v-if="ballotOf(b.id)?.headcount!=null" class="br-hc">{{ballotOf(b.id)!.headcount}} người</span>
+        <button v-if="isSuper&&ballotOf(b.id)" type="button" class="br-clear" @click="clearBranchBallot(b.id)">🗑 Xoá lượt chọn</button>
       </div>
     </div>
   </section>
@@ -272,7 +278,10 @@ const hiddenItems=computed(()=>data.value?.items.filter(i=>!i.active)??[])
 </section></div></Teleport>
 </div></template>
 <style scoped>
-.back{border:0;background:#fff;border-radius:12px;padding:9px 11px;font-weight:800;color:#475569;box-shadow:0 4px 14px rgba(15,23,42,.06)}
+.page{padding:10px 12px 20px}
+.page-head{margin-bottom:7px}
+.page-head h1{font-size:1.15rem}
+.back{border:0;background:#fff;border-radius:12px;padding:7px 9px;font-weight:800;color:#475569;box-shadow:0 4px 14px rgba(15,23,42,.06)}
 .center{text-align:center}.link{border:0;background:none;color:#1d4ed8;font-weight:800;text-decoration:underline;padding:0;font-size:inherit}
 .week-nav{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;margin-bottom:12px}.week-nav .icon-btn{font-size:1.2rem}.week-nav .icon-btn:disabled{opacity:.35}
 .wk{text-align:center;display:grid;gap:1px;min-width:0}.wk strong{font-size:1rem}.wk small{color:#64748b;font-weight:700;font-size:.76rem}
@@ -310,6 +319,7 @@ const hiddenItems=computed(()=>data.value?.items.filter(i=>!i.active)??[])
 .br-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:.8rem;padding-bottom:8px;border-bottom:1px solid #f1f5f9}.br-row:last-child{border-bottom:0;padding-bottom:0}
 .br-picks{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:1px 10px;color:#334155;font-weight:600}.br-miss{flex:1;color:#b45309;font-weight:700}
 .br-hc{flex:none;margin-left:auto;background:#f1f5f9;border-radius:999px;padding:2px 8px;font-weight:800;color:#475569;font-size:.74rem}
+.br-clear{flex:none;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:999px;padding:4px 8px;font-size:.72rem;font-weight:800}
 .admin{display:grid;gap:8px;margin-bottom:12px}.admin .order{padding:13px;background:#16a34a}.admin .secondary-btn{padding:12px}
 .admin-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.admin-row button{border:1px solid #e2e8f0;background:#fff;border-radius:12px;padding:10px;font-weight:800;color:#475569}
 .menu{padding:0}.menu summary{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:13px;font-weight:800;cursor:pointer}.menu summary::-webkit-details-marker{display:none}.menu summary small{color:#64748b;font-weight:700}.menu summary b{color:#94a3b8;transition:transform .2s}.menu[open] summary b{transform:rotate(90deg)}

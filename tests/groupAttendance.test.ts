@@ -53,4 +53,33 @@ describe('class / whole-branch attendance', () => {
     const data = { ...moved, schedules: [classTask], attendance: [{ scheduleId: 's1', memberId: 'm1', classId: null, status: 'PRESENT', isSubstitute: false }] }
     expect(pointsOf(data, 'm1').points).toBe(10)
   })
+
+  it('a member helping at another branch earns 10 points without an attendance absence', () => {
+    const data = {
+      ...base,
+      schedules: [],
+      attendance: [],
+      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchId: 'b2' }],
+      orgMarks: [{ eventId: 'w1', memberId: 'm1', memberName: 'An', branchId: 'b1', status: 'PRESENT' }],
+    }
+    const score=pointsOf(data, 'm1')
+    expect(score.points).toBe(10)
+    expect(score.substitutes).toBe(1)
+    expect(score.absent).toBe(0)
+  })
+
+  it('ordinary work-event marks earn the normal diligence points', () => {
+    const data = {
+      ...base,
+      schedules: [],
+      attendance: [],
+      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchId: 'b1' }],
+      orgMarks: [
+        { eventId: 'w1', memberId: 'm1', memberName: 'An', branchId: 'b1', status: 'PRESENT' },
+        { eventId: 'w1', memberId: 'm2', memberName: 'Bình', branchId: 'b1', status: 'ABSENT' },
+      ],
+    }
+    expect(pointsOf(data, 'm1').points).toBe(10)
+    expect(pointsOf(data, 'm2').points).toBe(-5)
+  })
 })

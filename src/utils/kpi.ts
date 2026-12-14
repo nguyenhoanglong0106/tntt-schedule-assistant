@@ -11,6 +11,8 @@ export const STATUS_META: Record<AttendanceStatus, { label: string; short: strin
 export const POINTS: Record<AttendanceStatus, number> = { PRESENT: 10, LATE: 5, EXCUSED: 0, ABSENT: -5 }
 /** Coming in someone else's place */
 export const SUBSTITUTE_POINTS: Record<'PRESENT' | 'LATE', number> = { PRESENT: 12, LATE: 5 }
+/** Người hỗ trợ công tác ngoài phạm vi ngành; chỉ có mặt/đi trễ mới nhận điểm */
+export const WORK_HELPER_POINTS: Record<'PRESENT' | 'LATE', number> = { PRESENT: 10, LATE: 5 }
 
 export type Period = 'month' | 'schoolYear' | 'year'
 export const PERIODS: { id: Period; label: string }[] = [
@@ -143,6 +145,25 @@ export function computeScores(data: AppData, opts: { from: string; to: string; b
       if (r.memberId !== member.id || !r.isSubstitute) continue
       const st = r.status === 'LATE' ? 'LATE' : 'PRESENT'
       sessions.push({ schedule: byId.get(r.scheduleId)!, status: st, isSubstitute: true, points: SUBSTITUTE_POINTS[st] })
+    }
+    // Work-event attendance also earns ordinary diligence points. People from another
+    // branch helping at a scoped event earn only the helper rates and are not absentees.
+    const orgEvents = new Map((data.orgEvents??[]).map(event=>[event.id,event]))
+    for (const mark of data.orgMarks??[]) {
+      if (mark.memberId!==member.id) continue
+      const event=orgEvents.get(mark.eventId)
+      if (!event||event.kind!== 'WORK') continue
+      if (event.date<opts.from||event.date>to) continue
+      const isHelper=!!event.branchId&&mark.branchId!==event.branchId
+      if (isHelper&&(mark.status==='EXCUSED'||mark.status==='ABSENT')) continue
+      const st: AttendanceStatus=mark.status
+      const points=isHelper
+        ? (st==='LATE'?WORK_HELPER_POINTS.LATE:st==='PRESENT'?WORK_HELPER_POINTS.PRESENT:0)
+        : POINTS[st]
+      sessions.push({
+        schedule:{id:`org-work:${event.id}:${mark.memberId}`,taskTypeId:'',taskCode:'ORG_WORK',taskName:event.title,taskIcon:isHelper?'🤝':'🛠️',branchId:mark.branchId,date:event.date,status:'COMPLETED',assignees:[],reminderOffsets:[]},
+        status:st,isSubstitute:isHelper,points,
+      })
     }
     sessions.sort((a, b) => b.schedule.date.localeCompare(a.schedule.date))
     const own = sessions.filter(x => !x.isSubstitute)

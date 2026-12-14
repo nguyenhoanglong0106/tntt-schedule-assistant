@@ -2,7 +2,7 @@ import { meetingDigest } from '@/services/meetingService'
 import { loadBreakfast } from '@/services/breakfastService'
 import type { AppData, Profile } from '@/types'
 import { BREAKFAST_TIME, deadlineDay, isOpen, tallyBreakfast, upcomingBreakfast } from '@/utils/breakfast'
-import { computeScores, pendingAttendance, periodRange, POINTS, SUBSTITUTE_POINTS, type MemberScore } from '@/utils/kpi'
+import { computeScores, pendingAttendance, periodRange, POINTS, SUBSTITUTE_POINTS, WORK_HELPER_POINTS, type MemberScore } from '@/utils/kpi'
 import { computeMonthReport } from '@/utils/monthReport'
 
 // The phone already computes attendance and diligence exactly as the KPI screen shows them (group tasks,
@@ -46,14 +46,14 @@ export async function buildAiInsights(data: AppData, profile: Profile, today: st
     (!breakfastCache || Date.now() - breakfastCache.at > 60_000) && breakfastDigest(data, today).catch(() => breakfastCache?.value ?? null).then(value => { breakfastCache = { at: Date.now(), value } }),
   ])
   return {
-    scoring: `Có mặt +${POINTS.PRESENT}, Trễ +${POINTS.LATE}, Có phép ${POINTS.EXCUSED}, Vắng ${POINTS.ABSENT}, Làm thay +${SUBSTITUTE_POINTS.PRESENT}. rate_percent = (có mặt + trễ) / số buổi đã điểm danh. unmarked = buổi được phân công nhưng chưa điểm danh.`,
+    scoring: `Có mặt +${POINTS.PRESENT}, Trễ +${POINTS.LATE}, Có phép ${POINTS.EXCUSED}, Vắng ${POINTS.ABSENT}, Làm thay +${SUBSTITUTE_POINTS.PRESENT}, Hỗ trợ công tác ngành khác +${WORK_HELPER_POINTS.PRESENT}. rate_percent = (có mặt + trễ) / số buổi đã điểm danh. unmarked = buổi được phân công nhưng chưa điểm danh.`,
     attendance_this_month: { label: month.label, people: people(computeScores(data, { ...month, today })) },
     attendance_school_year: { label: year.label, people: people(computeScores(data, { ...year, today })) },
     last_month_report: {
       label: last.label, sessions: last.sessions, marked: last.marked, rate_percent: last.rate == null ? null : Math.round(last.rate * 100),
       branches: last.branches.map(b => ({ branch: b.branch.name, sessions: b.sessions, marked: b.marked, rate_percent: b.rate == null ? null : Math.round(b.rate * 100), top: b.top, often_absent: b.watch })),
     },
-    unmarked_sessions: pendingAttendance(data, profile, today).slice(0, 20).map(s => ({ date: s.date, task: s.taskName, branch: branchName(s.branchId) })),
+    unmarked_sessions: pendingAttendance(data, profile, today, 0).slice(0, 20).map(s => ({ date: s.date, task: s.taskName, branch: branchName(s.branchId) })),
     meetings: meetingsCache?.value ?? [],
     breakfast: breakfastCache?.value ?? null,
   }

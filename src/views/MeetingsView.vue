@@ -44,6 +44,7 @@ const marking=ref<{meetingId:string;event:OrgEvent;marks:EventMark[]}|null>(null
 // Ban điều hành marks every branch; a branch leader helps mark their own
 const canMark=(branchId:string)=>canEditBranch(state.profile,branchId)
 async function openAttendance(m:Meeting){
+  if(!isSuper.value){return}
   opening.value=m.id
   try{
     // Ban điều hành: created on first use if missing; leaders open what exists
@@ -154,7 +155,7 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
     <b class="chev">{{openId===m.id?'▴':'▾'}}</b>
   </button>
   <div v-if="openId===m.id" class="m-body">
-    <button v-if="isSuper||att[m.id]" class="att-btn" :disabled="opening===m.id" @click="openAttendance(m)">
+    <button v-if="isSuper" class="att-btn" :disabled="opening===m.id" @click="openAttendance(m)">
       <span>📋 Điểm danh buổi họp</span>
       <b v-if="att[m.id]?.total">{{att[m.id]!.came}}/{{att[m.id]!.total}} có mặt ›</b><b v-else-if="opening===m.id">Đang mở…</b><b v-else class="todo">Chưa điểm danh ›</b>
     </button>

@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
 
     const { data: leaders } = await db.from('profiles').select('id').eq('role', 'BRANCH_ADMIN').eq('branch_id', s.branch_id)
     const { pushToUser, stats } = makePusher(db)
-    for (const l of leaders ?? []) await pushToUser(l.id, { title, body, url: '/attendance', tag: `tntt-checkin-${s.id}` })
+    for (const l of leaders ?? []) await pushToUser(l.id, { title, body, url: '/attendance/schedules', tag: `tntt-checkin-${s.id}` })
     await db.from('schedules').update({ checkin_notified_at: last }).eq('id', s.id)
     if (stats.errors.length) console.error('[notify-checkin] push errors', stats.errors)
     return json({ ok: true, leaders: (leaders ?? []).length, sent: stats.sent, failed: stats.failed, push_configured: stats.configured })

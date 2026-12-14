@@ -5,9 +5,11 @@ import EventAttendanceSheet from '@/components/EventAttendanceSheet.vue'
 import { useApp } from '@/composables/useApp'
 import { isNetworkError } from '@/services/attendanceOutbox'
 import { createEvents, deleteEvent, listEvents, saveEvent } from '@/services/eventService'
-import type { EventMark, OrgEvent } from '@/types'
+import type { AttendanceStatus, EventMark, OrgEvent } from '@/types'
 import { addDays, addMonths, todayISO, weekdayLabel } from '@/utils/date'
-import { ABSENCE_LIMIT, absenceWarnings, datesBetween, MAX_EVENT_DAYS, MAX_WEEKLY_DAYS, rate, tally, weeklyDates } from '@/utils/eventReport'
+import { eventBranchIds, eventIncludesBranch, eventScopeLabel } from '@/utils/eventScope'
+import { ABSENCE_LIMIT, absenceWarnings, attended, datesBetween, MAX_EVENT_DAYS, MAX_WEEKLY_DAYS, rate, tally, weeklyDates } from '@/utils/eventReport'
+import { STATUS_META } from '@/utils/kpi'
 import { canEditBranch, homeBranch, textOn } from '@/utils/roles'
 // One tab of 📋 Điểm danh: the Đoàn's công tác (created here) or its meetings (created in Họp tháng, marked here or there)
 const props=withDefaults(defineProps<{kind?:'WORK'|'MEETING';embedded?:boolean}>(),{kind:'WORK',embedded:false})
@@ -27,6 +29,7 @@ onMounted(async()=>{
   if(!state.data)await refresh()
   // Ban điều hành and branch leaders only, not the shared thư ký ngành login
   if(readOnly.value){router.replace('/profile');return}
+  if(isWork&&!isSuper.value){router.replace('/attendance?tab=hop');return}
   await load()
   // Opened from Nhắc việc ("Cần điểm danh"): straight to that buổi
   if(typeof route.query.open==='string'&&events.value.some(e=>e.id===route.query.open))openId.value=route.query.open
@@ -36,15 +39,52 @@ const branches=computed(()=>state.data?.branches??[])
 const fmtDate=(d:string)=>`${weekdayLabel(d)} ${d.slice(8,10)}/${d.slice(5,7)}/${d.slice(0,4)}`
 
 // ── List ────────────────────────────────────────────────────────────────────
-const marksOf=(id:string)=>marks.value.filter(m=>m.eventId===id)
-const branchTally=(id:string,branchId:string)=>tally(marksOf(id).filter(m=>m.branchId===branchId))
-const pct=(r:number|null)=>r===null?'—':`${Math.round(r*100)}%`
+const marksByEvent=computed(()=>{
+  const grouped=new Map<string,EventMark[]>()
+  for(const mark of marks.value){
+    const group=grouped.get(mark.eventId)
+    if(group)group.push(mark)
+    else grouped.set(mark.eventId,[mark])
+  }
+  return grouped
+})
+const marksOf=(id:string)=>marksByEvent.value.get(id)??[]
+const scopeOf=(e:OrgEvent)=>eventScopeLabel(e,branches.value)
+const statuses:AttendanceStatus[]=['PRESENT','LATE','EXCUSED','ABSENT']
+const eventCards=computed(()=>events.value.map(event=>{
+  const eventMarks=marksOf(event.id)
+  const expected=new Set(eventBranchIds(event,branches.value))
+  const activeMembers=state.data?.members.filter(member=>member.active)??[]
+  const expectedMembers=activeMembers.filter(member=>expected.has(member.branchId)).length
+  const ownMarks=eventMarks.filter(mark=>expected.has(mark.branchId))
+  const attendedCount=ownMarks.filter(mark=>attended(mark.status)).length
+  const attendancePercent=ownMarks.length&&expectedMembers?Math.round(attendedCount/expectedMembers*100):null
+  const roster=branches.value.flatMap(branch=>{
+    const branchMarks=eventMarks.filter(mark=>mark.branchId===branch.id)
+    const inScope=expected.has(branch.id)
+    if(!inScope&&!branchMarks.length)return[]
+    const branchMembers=activeMembers.filter(member=>member.branchId===branch.id).length
+    return [{
+      branch,
+      helper:!inScope,
+      ratio:inScope&&branchMembers?`${branchMarks.filter(mark=>attended(mark.status)).length}/${branchMembers}`:'—',
+      statuses:isWork?statuses.flatMap(status=>{
+        const names=branchMarks.filter(mark=>mark.status===status).map(mark=>mark.memberName)
+        if(!names.length)return[]
+        names.sort((a,b)=>a.localeCompare(b,'vi'))
+        return [{status,names:names.join(', ')}]
+      }):[],
+    }]
+  })
+  return {event,roster,percent:attendancePercent===null?null:`${attendancePercent}%`}
+}))
 const openId=ref<string|null>(null)
 const opened=computed(()=>events.value.find(e=>e.id===openId.value)??null)
 // Ban điều hành marks every branch; a branch leader helps mark their own (cannot create, edit or delete events)
 const canMark=(branchId:string)=>canEditBranch(state.profile,branchId)
 const myBranch=computed(()=>homeBranch(state.profile))
-const myBranchTodo=(id:string)=>!!myBranch.value&&!marksOf(id).some(m=>m.branchId===myBranch.value)
+const canMarkEvent=(e:OrgEvent)=>isSuper.value||eventIncludesBranch(e,myBranch.value)
+const myBranchTodo=(e:OrgEvent)=>eventIncludesBranch(e,myBranch.value)&&!marksOf(e.id).some(m=>m.branchId===myBranch.value)
 
 // ── Nghỉ công tác nhiều: month by month ─────────────────────────────────────
 const warnMonth=ref(today.slice(0,7))
@@ -60,10 +100,10 @@ const branchOf=(id:string)=>branches.value.find(b=>b.id===id)
 type Mode='one'|'range'|'weekly'
 const MODES:{id:Mode;label:string}[]=[{id:'one',label:'📅 Một ngày'},{id:'range',label:'🗓️ Nhiều ngày'},{id:'weekly',label:'🔁 Hằng tuần'}]
 const WEEKDAYS=[{d:1,l:'T2'},{d:2,l:'T3'},{d:3,l:'T4'},{d:4,l:'T5'},{d:5,l:'T6'},{d:6,l:'T7'},{d:0,l:'CN'}]
-const editing=ref<{id?:string;title:string;date:string;notes:string;mode:Mode;to:string;weekdays:number[];skip:string[]}|null>(null)
+const editing=ref<{id?:string;title:string;date:string;startTime:string;notes:string;branchId:string|null;mode:Mode;to:string;weekdays:number[];skip:string[]}|null>(null)
 const busy=ref(false);const formError=ref('')
-function newEvent(){editing.value={title:'',date:today,notes:'',mode:'one',to:addDays(today,6),weekdays:[0],skip:[]};formError.value=''}
-function edit(e:OrgEvent){editing.value={id:e.id,title:e.title,date:e.date,notes:e.notes??'',mode:'one',to:e.date,weekdays:[0],skip:[]};formError.value=''}
+function newEvent(){editing.value={title:'',date:today,startTime:'08:00',notes:'',branchId:null,mode:'one',to:addDays(today,6),weekdays:[0],skip:[]};formError.value=''}
+function edit(e:OrgEvent){editing.value={id:e.id,title:e.title,date:e.date,startTime:e.startTime??'08:00',notes:e.notes??'',branchId:e.branchId??null,mode:'one',to:e.date,weekdays:[0],skip:[]};formError.value=''}
 // A sensible end date for each mode: a week for a stretch of days, about three months for a weekly repeat
 function setMode(m:Mode){const f=editing.value;if(!f)return;f.mode=m;f.skip=[];if(m==='range')f.to=addDays(f.date,6);if(m==='weekly')f.to=addDays(f.date,90)}
 function toggleWeekday(d:number){const w=editing.value?.weekdays;if(!w)return;const i=w.indexOf(d);if(i>=0)w.splice(i,1);else w.push(d)}
@@ -81,12 +121,12 @@ function toggleDay(d:string){const s=editing.value?.skip;if(!s)return;const i=s.
 const dm=(d:string)=>`${d.slice(8,10)}/${d.slice(5,7)}`
 async function submit(){
   const f=editing.value;if(!f)return
-  if(!f.title.trim()||!f.date){formError.value='Cần nhập tên buổi và ngày.';return}
+  if(!f.title.trim()||!f.date||!f.startTime){formError.value='Cần nhập tên buổi, ngày và giờ bắt đầu.';return}
   const dates=f.id||f.mode==='one'?[f.date]:picked.value
   if(!dates.length){formError.value=rangeError.value||'Chọn ít nhất một ngày.';return}
   busy.value=true;formError.value=''
   try{
-    const base={kind:'WORK' as const,title:f.title.trim(),notes:f.notes.trim()||null}
+    const base={kind:'WORK' as const,title:f.title.trim(),startTime:f.startTime,notes:f.notes.trim()||null,branchId:f.branchId}
     if(dates.length>1){
       await createEvents(base,dates);editing.value=null;await load()
       say(`Đã tạo ${dates.length} buổi, từ ${dm(dates[0])} đến ${dm(dates[dates.length-1])}. Bấm vào từng ngày để điểm danh.`)
@@ -106,11 +146,12 @@ async function remove(e:OrgEvent){
   try{await deleteEvent(e.id);openId.value=null;await load();say('Đã xoá buổi')}catch(err:any){say(err?.message??'Không xoá được')}
 }
 async function onSaved(){openId.value=null;await load();say('Đã lưu điểm danh')}
+async function onBranchCleared(){await load();say('Đã bỏ điểm danh cả ngành')}
 
 </script>
-<template><div :class="{page:!embedded}">
+<template><div v-if="!isWork||isSuper" :class="{page:!embedded}">
 <div v-if="!embedded" class="page-head"><div><div class="eyebrow">ĐIỂM DANH</div><h1>{{isWork?'🛠️ Công tác':'📁 Họp'}}</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>
-<p class="note">ℹ️ <template v-if="!isWork">Buổi họp tạo ở <b>📁 Họp tháng</b> (cùng tài liệu). Bấm vào một buổi để {{isSuper?'điểm danh theo ngành':'điểm danh giúp ngành mình'}}.</template><template v-else-if="isSuper">Tạo buổi <b>công tác</b> của Đoàn (một ngày, nhiều ngày hoặc hằng tuần như vệ sinh), rồi điểm danh từng người theo ngành.</template><template v-else>Ban điều hành tạo các buổi công tác. Bạn bấm vào một buổi để <b>điểm danh giúp ngành mình</b> và xem các ngành khác.</template> Xuất Excel ở <b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>.</p>
+<p class="note">ℹ️ <template v-if="!isWork">Buổi họp tạo ở <b>📁 Họp tháng</b> (cùng tài liệu). Bấm vào một buổi để {{isSuper?'điểm danh theo ngành':'điểm danh giúp ngành mình'}}.</template><template v-else-if="isSuper">Tạo buổi <b>công tác</b> cho cả Đoàn hoặc một ngành. Người hỗ trợ từ ngành khác vẫn được thêm riêng khi điểm danh, nhưng ngành của họ không bị tính vắng.</template><template v-else>Ban điều hành tạo các buổi công tác. Bạn điểm danh các buổi thuộc <b>ngành mình</b>; người ngoài phạm vi không bị tính vắng.</template> Xuất Excel ở <b>Cá nhân → 📊 Thống kê &amp; báo cáo</b>.</p>
 <button v-if="isSuper&&isWork" class="primary-btn add" @click="newEvent">＋ Tạo buổi công tác</button>
 <button v-if="isSuper&&!isWork" class="primary-btn add" @click="router.push('/meetings')">📁 Tạo buổi họp ở Họp tháng</button>
 
@@ -130,26 +171,35 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 <p v-else-if="loadError" class="warning">{{loadError}} <button class="link" @click="load">Thử lại</button></p>
 <p v-else-if="!events.length" class="subtle center">Chưa có buổi {{isWork?'công tác':'họp'}} nào{{isSuper&&isWork?'. Bấm "Tạo buổi công tác" để bắt đầu.':'.'}}</p>
 <div class="stack">
-  <button v-for="e in events" :key="e.id" class="ev" @click="openId=e.id">
-    <span class="date">🗓 {{fmtDate(e.date)}}</span>
+  <button v-for="{event:e,roster,percent} in eventCards" :key="e.id" class="ev" @click="openId=e.id">
+    <span class="date">🗓 {{fmtDate(e.date)}}<template v-if="e.startTime"> · 🕒 {{e.startTime}}</template></span>
     <strong class="ev-title">{{e.title}}</strong>
+    <span v-if="isWork" class="scope-row"><span class="scope">👥 {{scopeOf(e)}}</span><span v-if="percent" class="all">{{percent}}</span></span>
     <span v-if="e.meetingId" class="doc-link" role="button" @click.stop="router.push(`/meetings?open=${e.meetingId}`)">📁 Tài liệu họp ›</span>
-    <div v-if="marksOf(e.id).length" class="bchips">
-      <span v-for="b in branches" :key="b.id" class="bchip" :style="{'--c':b.colorHex,'--t':textOn(b.colorHex)}"><i>{{b.name}}</i>{{branchTally(e.id,b.id).total?`${branchTally(e.id,b.id).PRESENT+branchTally(e.id,b.id).LATE}/${branchTally(e.id,b.id).total}`:'—'}}</span>
-      <span class="all">{{pct(rate(tally(marksOf(e.id))))}}</span>
-    </div>
-    <span v-else class="todo">{{isSuper||myBranch?'📋 Chưa điểm danh · bấm để điểm danh':'Chưa điểm danh'}}</span>
-    <span v-if="!isSuper&&marksOf(e.id).length&&myBranchTodo(e.id)" class="todo">📋 Ngành bạn chưa điểm danh · bấm để điểm danh</span>
+    <span v-if="percent" :class="isWork?'work-roster':'bchips'">
+      <span v-for="group in roster" :key="group.branch.id" :class="{'branch-roster':isWork}">
+        <span class="bchip" :style="{'--c':group.branch.colorHex,'--t':textOn(group.branch.colorHex)}"><i>{{group.branch.name}}</i>{{group.ratio}}<span v-if="group.helper" class="helper-label">Hỗ trợ</span></span>
+        <span v-for="{status,names} in group.statuses" :key="status" class="roster-status" :class="`roster-${status.toLowerCase()}`">
+          <b>{{STATUS_META[status].icon}} {{STATUS_META[status].short}}</b>
+          <span>{{names}}</span>
+        </span>
+      </span>
+      <span v-if="!isWork" class="all">{{percent}}</span>
+    </span>
+    <span v-else class="todo">{{canMarkEvent(e)?'📋 Chưa điểm danh · bấm để điểm danh':'Chưa điểm danh'}}</span>
+    <span v-if="!isSuper&&marksOf(e.id).length&&myBranchTodo(e)" class="todo">📋 Ngành bạn chưa điểm danh · bấm để điểm danh</span>
   </button>
 </div>
 <div v-if="toast" class="toast">{{toast}}</div>
 
-<EventAttendanceSheet v-if="opened&&state.data" :key="opened.id" :event="opened" :events="events" :marks="marks" :branches="branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="isSuper&&isWork" :start-branch="myBranch" @close="openId=null" @saved="onSaved" @edit="edit(opened)" @remove="remove(opened)"/>
+<EventAttendanceSheet v-if="opened&&state.data" :key="opened.id" :event="opened" :events="events" :marks="marks" :branches="branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="isSuper&&isWork" :start-branch="myBranch" @close="openId=null" @saved="onSaved" @branch-cleared="onBranchCleared" @edit="edit(opened)" @remove="remove(opened)"/>
 
 <Teleport to="body"><div v-if="editing" class="overlay sheet-overlay edit-overlay" @click.self="editing=null"><section class="sheet">
   <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi công tác':'🛠️ Tạo buổi công tác'}}</strong><button class="x" @click="editing=null">✕</button></div>
   <div class="s-body">
     <label>Tên buổi<input v-model="editing.title" :placeholder="editing.mode==='weekly'?'Vệ sinh Nhà Giáo Lý':'Dọn dẹp chuẩn bị Giáng Sinh'"/></label>
+    <label>Giờ bắt đầu<input v-model="editing.startTime" type="time" required/></label>
+    <div class="when"><span>Phạm vi điểm danh</span><div class="scope-pick"><button :class="{on:editing.branchId===null}" @click="editing.branchId=null">👥 Cả Đoàn</button><button v-for="b in branches" :key="b.id" :class="{on:editing.branchId===b.id}" :style="{'--c':b.colorHex}" @click="editing.branchId=b.id">{{b.name}}</button></div><p class="hint">Chỉ người trong phạm vi được nạp mặc định. Người từ ngành khác có thể thêm riêng làm người hỗ trợ.</p></div>
     <div v-if="!editing.id" class="when"><span>Ngày áp dụng</span><div class="mode"><button v-for="m in MODES" :key="m.id" :class="{on:editing.mode===m.id}" @click="setMode(m.id)">{{m.label}}</button></div></div>
     <label v-if="editing.mode==='one'">Ngày<input v-model="editing.date" type="date"/></label>
     <template v-else>
@@ -162,7 +212,7 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
       </template>
     </template>
     <label>Ghi chú <small>(không bắt buộc)</small><textarea v-model="editing.notes" rows="3" placeholder="Địa điểm, nội dung…"></textarea></label>
-    <p v-if="!editing.id&&editing.mode==='one'" class="hint">Lưu xong sẽ mở ngay màn hình điểm danh của cả {{branches.length}} ngành.</p>
+    <p v-if="!editing.id&&editing.mode==='one'" class="hint">Lưu xong sẽ mở ngay màn hình điểm danh {{editing.branchId?'của ngành đã chọn':'của cả Đoàn'}}.</p>
     <p v-if="editing.id" class="hint">Sửa buổi này chỉ đổi ngày {{dm(editing.date)}}. Các ngày khác của cùng đợt công tác giữ nguyên.</p>
     <p v-if="formError" class="err">{{formError}}</p>
   </div>
@@ -180,9 +230,16 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 .ev{width:100%;text-align:left;border:1px solid #e7edf5;background:#fff;border-radius:16px;padding:12px 13px;display:grid;gap:7px;color:#0f172a}
 .date{font-size:.76rem;color:#64748b;font-weight:700}
 .ev-title{font-size:.96rem;overflow-wrap:anywhere}
+.scope-row{display:flex;align-items:center;gap:8px}
+.scope{justify-self:start;background:#f0fdfa;color:#0f766e;border-radius:999px;padding:3px 9px;font-size:.74rem;font-weight:800}
 .bchips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .bchip{display:inline-flex;align-items:center;gap:5px;border:1px solid color-mix(in srgb,var(--c) 40%,white);border-radius:999px;padding:2px 8px 2px 2px;font-size:.74rem;font-weight:800;color:#334155}
 .bchip i{font-style:normal;background:var(--c);color:var(--t);border-radius:999px;padding:1px 7px}
+.work-roster{display:grid;gap:8px}
+.branch-roster{min-width:0;display:grid;gap:4px;justify-items:start;padding-top:7px;border-top:1px solid #edf2f7}
+.helper-label{font-size:.7rem;color:#475569;font-weight:700}
+.roster-status{display:grid;grid-template-columns:5.25rem minmax(0,1fr);gap:5px;width:100%;color:#334155;font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
+.roster-present b{color:#15803d}.roster-late b,.roster-excused b{color:#92400e}.roster-absent b{color:#b91c1c}
 .all{margin-left:auto;font-weight:900;color:#1d4ed8;font-size:.84rem}
 .todo{font-size:.78rem;font-weight:800;color:#b45309}
 .doc-link{justify-self:start;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;border-radius:999px;padding:3px 10px;font-size:.76rem;font-weight:800}
@@ -205,6 +262,7 @@ async function onSaved(){openId.value=null;await load();say('Đã lưu điểm d
 .s-body input,.s-body textarea{width:100%;min-width:0;border:1px solid #dbe3ee;border-radius:12px;padding:10px 12px;font-size:16px;background:#fff;color:#0f172a;font-weight:500;-webkit-appearance:none;appearance:none}
 .s-body input[type=date]{min-height:44px}.s-body textarea{resize:vertical}
 .when{display:grid;gap:6px}.when>span{font-size:.82rem;font-weight:800;color:#475569}
+.scope-pick{display:flex;flex-wrap:wrap;gap:6px}.scope-pick button{border:1.5px solid color-mix(in srgb,var(--c,#0d9488) 35%,#e2e8f0);background:#fff;color:#475569;border-radius:999px;padding:7px 11px;font-size:.78rem;font-weight:800}.scope-pick button.on{border-color:var(--c,#0d9488);background:color-mix(in srgb,var(--c,#0d9488) 12%,white);color:var(--c,#0d9488)}
 .mode{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#f1f5f9;border-radius:12px;padding:4px}
 .mode button{border:0;background:transparent;border-radius:9px;padding:8px 2px;font-weight:800;color:#64748b;font-size:.8rem}.mode button.on{background:#fff;color:#1d4ed8;box-shadow:0 2px 8px rgba(15,23,42,.08)}
 .wdays{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}.wdays button{border:1.5px solid #e2e8f0;background:#fff;border-radius:10px;padding:8px 0;font-weight:900;font-size:.8rem;color:#64748b}.wdays button.on{border-color:#0d9488;background:#0d9488;color:#fff}

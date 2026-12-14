@@ -64,6 +64,15 @@ describe('AI demo: điểm danh nhanh', () => {
     expect(outside?.kind).toBe('clarify')
   })
 
+  it('only defaults the responsible branch present for a branch-scoped work event', () => {
+    const scoped = [...events, { id: 'e3', kind: 'WORK' as const, title: 'Dọn sân', date: '2026-12-03', notes: null, createdAt: '', branchId: 'au' }]
+    const r = demoEventAction('Điểm danh công tác dọn sân: cả Đoàn có mặt', { today, profile: boss, branches, members, events: scoped })
+    const p = (r as any).action.payload.mark
+    expect(p.allBranchIds).toEqual(['au'])
+    expect(quickMarkRows(p, members, []).map(row => row.memberId)).toEqual(['m1', 'm2'])
+    expect(demoEventAction('Điểm danh công tác dọn sân: đủ', { today, profile: leader, branches, members, events: scoped })?.kind).toBe('answer')
+  })
+
   it('only Ban điều hành creates công tác', () => {
     expect(demoEventAction('Tạo công tác Vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng', { today, profile: leader, branches, members, events })?.kind).toBe('answer')
     const r = demoEventAction('Tạo công tác Vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng', { today, profile: boss, branches, members, events })

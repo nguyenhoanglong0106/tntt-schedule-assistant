@@ -5,6 +5,7 @@ import { addDays } from '@/utils/date'
 import { datesBetween, MAX_EVENT_DAYS, weeklyDates } from '@/utils/eventReport'
 import { STATUS_META } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
+import { eventBranchIds, eventIncludesBranch } from '@/utils/eventScope'
 
 const WEEKDAYS: [RegExp, number][] = [
   [/(^|[^a-z0-9])(cn|chu nhat)(?![a-z0-9])/, 0], [/(^|[^a-z0-9])(t2|thu 2|thu hai)(?![a-z0-9])/, 1], [/(^|[^a-z0-9])(t3|thu 3|thu ba)(?![a-z0-9])/, 2],
@@ -146,12 +147,15 @@ export function demoEventAction(message: string, ctx: { today: string; profile: 
 
   const q = parseQuickMarks(message)
   const own = profile.role === 'SUPER_ADMIN' ? null : profile.branchId
+  const expected = eventBranchIds(pick, branches)
+  if (own && !eventIncludesBranch(pick, own)) return { kind: 'answer', text: 'Buổi công tác này không thuộc ngành bạn.' }
   const named = q.branchWord ? branches.find(b => normalizeVi(b.name).startsWith(q.branchWord!)) : undefined
-  const allBranchIds = q.scope === 'DOAN' ? (own ? [own] : branches.map(b => b.id)) : q.scope === 'BRANCH' ? [named?.id ?? own].filter(Boolean) as string[] : []
+  const allBranchIds = q.scope === 'DOAN' ? (own ? [own] : expected) : q.scope === 'BRANCH' ? [named?.id ?? own].filter(Boolean) as string[] : []
+  if (allBranchIds.some(b => !expected.includes(b))) return { kind: 'clarify', text: 'Ngành đó không nằm trong phạm vi của buổi công tác. Nếu có người đến phụ, hãy điểm danh riêng người đó trên màn hình Công tác.' }
   if (own && allBranchIds.some(b => b !== own)) return { kind: 'answer', text: 'Bạn chỉ điểm danh được ngành mình.' }
   const marks: { memberId: string; status: AttendanceStatus }[] = []
   for (const g of q.groups) for (const name of g.names) {
-    const hits = findMembers(name, members.filter(m => m.active && (!own || m.branchId === own)))
+    const hits = findMembers(name, members.filter(m =>m.active && expected.includes(m.branchId) && (!own || m.branchId === own)))
     if (!hits.length) return { kind: 'clarify', text: `Tôi chưa tìm thấy “${name}”${own ? ' trong ngành bạn' : ''}. Hãy kiểm tra lại tên.` }
     if (hits.length > 1) return { kind: 'clarify', text: `Có nhiều người khớp “${name}”: ${hits.map(h => h.fullName).join(', ')}. Hãy nói rõ hơn.` }
     marks.push({ memberId: hits[0].id, status: g.status })

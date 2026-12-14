@@ -69,36 +69,36 @@ Deno.serve(async (req) => {
       delivered++
     }
 
-    // "Chưa điểm danh": from 21:00 remind each branch once about today's unmarked schedules
-    // (yesterday's too, in case the cron was down at night)
+    // Remind each branch about today's unmarked schedules from 21:00 VN time.
     let attendanceReminded = 0
     const vnHour = new Date(now + 7 * 3600_000).getUTCHours()
-    const { data: unmarked, error: ue } = await db.from('schedules')
-      .select('id,branch_id,scheduled_date,start_time,task_type_id,task_types(name),assignment_assignees(id),attendance(id)')
-      .gte('scheduled_date', yesterday)
-      .lte('scheduled_date', vnHour >= 21 ? today : yesterday)
-      .not('status', 'in', '(CANCELLED,COMPLETED)')
-      .is('attendance_reminded_at', null)
-    if (ue) throw ue
-    // Nobody picked = the whole branch, which is marked person by person too
-    const { data: activeMembers } = await db.from('members').select('branch_id').eq('active', true)
-    const branchesWithMembers = new Set((activeMembers ?? []).map((m: any) => m.branch_id))
-    const due = (unmarked ?? []).filter((s: any) => (s.assignment_assignees?.length || branchesWithMembers.has(s.branch_id)) && !s.attendance?.length)
-    const byBranch = new Map<string, any[]>()
-    for (const s of due) byBranch.set(s.branch_id, [...(byBranch.get(s.branch_id) ?? []), s])
-    for (const [branchId, list] of byBranch) {
-      // Branch admins mark their own branch (not its read-only thư ký); fall back to super admins when the branch has none
-      let { data: admins } = await db.from('profiles').select('id').eq('branch_id', branchId).neq('role', 'BRANCH_SECRETARY')
-      if (!admins?.length) ({ data: admins } = await db.from('profiles').select('id').eq('role', 'SUPER_ADMIN'))
-      const what = list.map((s: any) => `${s.task_types?.name ?? 'Công việc'}${(startOf(s) ?? '').slice(0, 5) ? ' ' + startOf(s)!.slice(0, 5) : ''}${s.scheduled_date === today ? '' : ` (${s.scheduled_date.slice(8, 10)}/${s.scheduled_date.slice(5, 7)})`}`).join(', ')
-      const title = '📋 Nhớ điểm danh nhé'
-      const body = `${what} chưa được điểm danh. Bấm để điểm danh.`
-      for (const p of admins ?? []) {
-        await db.from('notifications').insert({ user_id: p.id, title, body })
-        await pushToUser(p.id, { title, body, url: '/attendance' })
+    if (vnHour >= 21) {
+      const { data: unmarked, error: ue } = await db.from('schedules')
+        .select('id,branch_id,scheduled_date,start_time,task_type_id,task_types(name),assignment_assignees(id),attendance(id)')
+        .eq('scheduled_date', today)
+        .not('status', 'in', '(CANCELLED,COMPLETED)')
+        .is('attendance_reminded_at', null)
+      if (ue) throw ue
+      // Nobody picked = the whole branch, which is marked person by person too
+      const { data: activeMembers } = await db.from('members').select('branch_id').eq('active', true)
+      const branchesWithMembers = new Set((activeMembers ?? []).map((m: any) => m.branch_id))
+      const due = (unmarked ?? []).filter((s: any) => (s.assignment_assignees?.length || branchesWithMembers.has(s.branch_id)) && !s.attendance?.length)
+      const byBranch = new Map<string, any[]>()
+      for (const s of due) byBranch.set(s.branch_id, [...(byBranch.get(s.branch_id) ?? []), s])
+      for (const [branchId, list] of byBranch) {
+        // Branch admins mark their own branch; fall back to Ban điều hành when the branch has none.
+        let { data: admins } = await db.from('profiles').select('id').eq('branch_id', branchId).neq('role', 'BRANCH_SECRETARY')
+        if (!admins?.length) ({ data: admins } = await db.from('profiles').select('id').eq('role', 'SUPER_ADMIN'))
+        const what = list.map((s: any) => [s.task_types?.name ?? 'Công việc', startOf(s)?.slice(0, 5)].filter(Boolean).join(' ')).join(', ')
+        const title = '📋 Nhớ điểm danh nhé'
+        const body = `${what} chưa được điểm danh. Bấm để điểm danh.`
+        for (const p of admins ?? []) {
+          await db.from('notifications').insert({ user_id: p.id, title, body })
+          await pushToUser(p.id, { title, body, url: '/attendance/schedules' })
+        }
+        await db.from('schedules').update({ attendance_reminded_at: new Date().toISOString() }).in('id', list.map((s: any) => s.id))
+        attendanceReminded += list.length
       }
-      await db.from('schedules').update({ attendance_reminded_at: new Date().toISOString() }).in('id', list.map((s: any) => s.id))
-      attendanceReminded += list.length
     }
 
     // "Báo cáo tháng": from 08:00 on the 1st, tell Ban điều hành once that last month's report is ready

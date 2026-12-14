@@ -5,10 +5,20 @@ import HubTabs from '@/components/HubTabs.vue'
 import ReportExportPanel from '@/components/ReportExportPanel.vue'
 import KpiView from '@/views/KpiView.vue'
 import StatsView from '@/views/StatsView.vue'
+import { useApp } from '@/composables/useApp'
 // 📊 Thống kê & báo cáo: diligence ranking, who was assigned how often, and every Excel export
-const TABS=[{id:'sieng-nang',label:'🏆 Siêng năng'},{id:'phan-cong',label:'📊 Phân công'},{id:'excel',label:'📥 Xuất Excel'}]
+const {isSuper}=useApp()
+const TABS=computed(()=>{
+  const tabs=[{id:'sieng-nang',label:'🏆 Siêng năng'},{id:'phan-cong',label:'📊 Phân công'}]
+  if(isSuper.value)tabs.push({id:'excel',label:'📥 Xuất Excel'})
+  return tabs
+})
 const route=useRoute();const router=useRouter()
-const tab=computed(()=>TABS.some(t=>t.id===route.query.tab)?String(route.query.tab):'sieng-nang')
+const tab=computed(()=>{
+  const requested=typeof route.query.tab==='string'?route.query.tab:'sieng-nang'
+  if(requested==='excel'&&!isSuper.value)return'sieng-nang'
+  return TABS.value.some(t=>t.id===requested)?requested:'sieng-nang'
+})
 </script>
 <template><div class="page">
 <div class="page-head"><div><div class="eyebrow">ĐÁNH GIÁ</div><h1>📊 Thống kê &amp; báo cáo</h1></div><button class="back" @click="router.back()">‹ Quay lại</button></div>

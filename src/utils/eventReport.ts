@@ -10,6 +10,12 @@ export const EVENT_KIND: Record<EventKind, { label: string; icon: string; color:
 /** Came (on time or late) */
 export const attended = (s: AttendanceStatus) => s === 'PRESENT' || s === 'LATE'
 
+/** A helper is marked under their own branch, outside the responsible branch of a scoped work event.
+ *  Helpers do not belong to this event's attendance percentage or absence totals.
+ */
+export const isEventHelperMark = (event: OrgEvent, mark: EventMark) =>
+  event.kind === 'WORK' && !!event.branchId && mark.branchId !== event.branchId
+
 export interface Tally { total: number; PRESENT: number; LATE: number; EXCUSED: number; ABSENT: number }
 const empty = (): Tally => ({ total: 0, PRESENT: 0, LATE: 0, EXCUSED: 0, ABSENT: 0 })
 export function tally(marks: EventMark[]): Tally {
@@ -26,7 +32,8 @@ export interface BranchRow { branch: Branch; events: number; tally: Tally; meeti
 /** Per branch: how many events it was marked in and how its members attended, split by meeting / work */
 export function byBranch(events: OrgEvent[], marks: EventMark[], branches: Branch[]): BranchRow[] {
   const kindOf = new Map(events.map(e => [e.id, e.kind]))
-  const mine = marks.filter(m => kindOf.has(m.eventId))
+  const ev = new Map(events.map(e => [e.id, e]))
+  const mine = marks.filter(m => kindOf.has(m.eventId) && !isEventHelperMark(ev.get(m.eventId)!, m))
   return branches.map(branch => {
     const own = mine.filter(m => m.branchId === branch.id)
     return {
@@ -42,7 +49,7 @@ export function byPerson(events: OrgEvent[], marks: EventMark[], branches: Branc
   const ev = new Map(events.map(e => [e.id, e]))
   const rows = new Map<string, PersonRow & { lastDate: string }>()
   for (const m of marks) {
-    const e = ev.get(m.eventId); if (!e) continue
+    const e = ev.get(m.eventId); if (!e || isEventHelperMark(e, m)) continue
     let r = rows.get(m.memberId)
     if (!r) rows.set(m.memberId, r = { memberId: m.memberId, name: m.memberName, branchId: m.branchId, tally: empty(), meeting: empty(), work: empty(), lastDate: e.date })
     if (e.date >= r.lastDate) { r.lastDate = e.date; r.branchId = m.branchId }
@@ -90,7 +97,7 @@ export function absenceWarnings(events: OrgEvent[], marks: EventMark[], limit = 
   const work = new Map(events.filter(e => e.kind === 'WORK').map(e => [e.id, e]))
   const rows = new Map<string, AbsenceWarning>()
   for (const m of marks) {
-    const e = work.get(m.eventId); if (!e || !missed(m.status)) continue
+    const e = work.get(m.eventId); if (!e || isEventHelperMark(e, m) || !missed(m.status)) continue
     const month = e.date.slice(0, 7), key = `${month}|${m.memberId}`
     let r = rows.get(key)
     if (!r) rows.set(key, r = { month, memberId: m.memberId, name: m.memberName, branchId: m.branchId, absent: 0, excused: 0, dates: [] })

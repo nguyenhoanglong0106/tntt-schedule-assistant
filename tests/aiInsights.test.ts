@@ -30,8 +30,10 @@ describe('AI chat insights', async () => {
     expect(x.last_month_report.label).toBe('Tháng 9/2026')
     expect(x.last_month_report.sessions).toBe(1)
   })
-  it('lists sessions still to mark and the latest meetings', () => {
-    expect(x.unmarked_sessions).toEqual([{ date: '2026-10-06', task: 'Đọc sách', branch: 'Thiếu' }])
+  it('lists only today’s sessions to mark and still includes the latest meetings', async () => {
+    expect(x.unmarked_sessions).toEqual([])
+    const sameDay = await buildAiInsights(data, { role: 'SUPER_ADMIN', branchId: null } as any, '2026-10-06')
+    expect(sameDay.unmarked_sessions).toEqual([{ date: '2026-10-06', task: 'Đọc sách', branch: 'Thiếu' }])
     expect(x.meetings[0].summary?.actions[0].owner).toBe('Ngành Thiếu')
   })
 })

@@ -9,6 +9,7 @@ import { dmw, markPreview, parseAbsentees, quickMarkRows } from '@/services/aiDe
 import { createEvents, eventMarks, listEvents, saveEventMarks } from '@/services/eventService'
 import { normalizeVi } from '@/utils/normalize'
 import { addDays, startOfWeek, weekLabel, todayISO } from '@/utils/date'
+import { eventBranchIds } from '@/utils/eventScope'
 const {state,refresh,readOnly}=useApp();const {messages,reset,history}=useAiChat()
 const text=ref('');const busy=ref(false);const pending=ref<PendingAction|null>(null);const listening=ref(false);const copied=ref<number|null>(null);const chat=ref<HTMLElement|null>(null);const input=ref<HTMLTextAreaElement|null>(null)
 // A new chat (only the greeting): the suggestions are laid out under it, from the top, instead of the scrolling row
@@ -34,7 +35,7 @@ const suggestions=computed(()=>{
     {label:'📋 Soạn tin tuần này',q:`Soạn tin nhắn lịch tuần này${branch} để gửi nhóm`},
     {lead:true,steps:'mark',label:'✅ Điểm danh nhanh',q:''},
     {lead:true,superOnly:true,steps:'create',label:'🛠️ Tạo công tác',q:''},
-    {lead:true,label:'📋 Chưa điểm danh',q:'Còn những buổi nào (lịch, công tác, họp) chưa điểm danh?'},
+    {lead:true,label:'📋 Chưa điểm danh',q:isSuper?'Còn những buổi nào (lịch, công tác, họp) chưa điểm danh?':'Còn những buổi họp hay lịch ngành nào chưa điểm danh?'},
     {label:'🏆 Ai siêng nhất?',q:`Tháng này ai siêng năng nhất${branch}? Soạn tin khen ngắn để gửi nhóm`},
     {label:'🍜 Ăn sáng CN?',q:'Chủ nhật này ăn sáng món gì? Món nào đang dẫn, ngành nào chưa chọn món?'},
   ]
@@ -58,11 +59,12 @@ const flow=ref<Flow|null>(null)
 const plan=ref<{title:string;date:string;eventId:string|null;branchIds:string[];marks:Mark[]|null}|null>(null)
 const LOCAL='LOCAL_STEPS'
 const ALL_PRESENT='✅ Đủ, không ai vắng';const ONLY_CREATE='⏭️ Chỉ tạo, chưa điểm danh'
-const scopeIds=()=>{const p=state.profile,d=state.data;return!p||!d?[]:p.role==='SUPER_ADMIN'?d.branches.map(b=>b.id):[p.branchId!].filter(Boolean)}
-const scopeText=()=>state.profile?.role==='SUPER_ADMIN'?'Cả Đoàn mặc định có mặt':'Ngành bạn mặc định có mặt'
+const scopeIds=(event?:OrgEvent)=>{const p=state.profile,d=state.data;if(!p||!d)return[];const allowed=event?eventBranchIds(event,d.branches):d.branches.map(b=>b.id);return p.role==='SUPER_ADMIN'?allowed:allowed.filter(id=>id===p.branchId)}
+const scopeText=(event?:OrgEvent)=>{const ids=scopeIds(event),d=state.data;if(event?.kind==='WORK'&&event.branchId)return`${d?.branches.find(b=>b.id===event.branchId)?.name??'Ngành phụ trách'} mặc định có mặt`;return state.profile?.role==='SUPER_ADMIN'?'Cả Đoàn mặc định có mặt':'Ngành bạn mặc định có mặt'}
 const askAbsent='Nhập tên người vắng, cách nhau bằng dấu phẩy. Ai trễ hoặc có phép thì thêm chữ “trễ” / “có phép” sau tên (vd: An, Bình trễ, Chi có phép).'
 function begin(label:string){pending.value=null;plan.value=null;add({from:'user',text:label})}
 function startCreate(){
+  if(state.profile?.role!=='SUPER_ADMIN')return
   if(busy.value)return
   begin('🛠️ Tạo công tác');flow.value={step:'title'}
   add({from:'ai',text:`Tên công tác là gì? (vd: Vệ sinh Nhà Giáo Lý)\nCông tác được tạo cho hôm nay, ${dmw(todayISO())}. Gõ “hủy” để dừng.`})
@@ -72,10 +74,11 @@ async function startMark(){
   if(busy.value||!state.profile)return
   begin('✅ Điểm danh nhanh');busy.value=true
   try{
-    const {events,marks}=await listEvents();const today=todayISO();const mine=scopeIds()
-    const done=(e:OrgEvent)=>marks.some(m=>m.eventId===e.id&&mine.includes(m.branchId))
+    const {events,marks}=await listEvents();const today=todayISO()
+    const done=(e:OrgEvent)=>marks.some(m=>m.eventId===e.id&&scopeIds(e).includes(m.branchId))
     // Last three weeks, not marked first, newest first
-    const list=events.filter(e=>e.date<=today&&e.date>=addDays(today,-21)).sort((a,b)=>Number(done(a))-Number(done(b))||b.date.localeCompare(a.date)).slice(0,6)
+    if(state.profile?.role!=='SUPER_ADMIN'){add({from:'ai',text:'Ngành điểm danh lịch phân công trong mục Điểm danh, không điểm danh công tác hoặc họp.'});return}
+    const list=events.filter(e=>e.date<=today&&e.date>=addDays(today,-21)&&scopeIds(e).length).sort((a,b)=>Number(done(a))-Number(done(b))||b.date.localeCompare(a.date)).slice(0,6)
     if(!list.length){add({from:'ai',text:'Chưa có buổi công tác hay họp nào trong 3 tuần qua để điểm danh.'});return}
     const labels=list.map(e=>`${e.kind==='MEETING'?'📁':'🛠️'} ${e.title} · ${dmw(e.date)}${done(e)?' · ✓ đã điểm danh':''}`)
     flow.value={step:'pick',events:list,labels}
@@ -99,7 +102,7 @@ function stepAnswer(q:string){
     const i=f.labels.indexOf(q);const k=i>=0?i:Number(n)-1
     const event=f.events[k];if(!event){add({from:'ai',text:'Bạn bấm chọn một buổi trong danh sách nhé.',choices:f.labels});return}
     flow.value={step:'marks',event}
-    add({from:'ai',text:`${event.kind==='MEETING'?'📁 Họp':'🛠️ Công tác'} “${event.title}” · ${dmw(event.date)}.\n${scopeText()}. ${askAbsent}`,choices:[ALL_PRESENT]})
+    add({from:'ai',text:`${event.kind==='MEETING'?'📁 Họp':'🛠️ Công tác'} “${event.title}” · ${dmw(event.date)}.\n${scopeText(event)}. ${askAbsent}`,choices:[ALL_PRESENT]})
     return
   }
   // Who was absent: a button, "đủ" / "không", or names
@@ -107,11 +110,12 @@ function stepAnswer(q:string){
   if(q===ONLY_CREATE||(f.step==='absent'&&/^(khong|ko|k|chua|khong can|khong diem danh)$/.test(n)))marks=null
   else if(q===ALL_PRESENT||/^(du|du het|co mat het|ca doan co mat|khong ai vang|khong ai)$/.test(n))marks=[]
   else{
-    const pool=state.profile?.role==='SUPER_ADMIN'?d.members:d.members.filter(m=>m.branchId===state.profile?.branchId)
+    const allowed=f.step==='marks'?scopeIds(f.event):scopeIds()
+    const pool=d.members.filter(m=>allowed.includes(m.branchId))
     const r=parseAbsentees(q,pool);if('error' in r){add({from:'ai',text:r.error,choices:f.step==='absent'?[ALL_PRESENT,ONLY_CREATE]:[ALL_PRESENT]});return}
     marks=r.marks
   }
-  const branchIds=f.step==='absent'?d.branches.map(b=>b.id):scopeIds()
+  const branchIds=f.step==='absent'?d.branches.map(b=>b.id):scopeIds(f.event)
   const title=f.step==='absent'?f.title:f.event.title,date=f.step==='absent'?todayISO():f.event.date
   flow.value=null;plan.value={title,date,eventId:f.step==='marks'?f.event.id:null,branchIds,marks}
   pending.value={id:crypto.randomUUID(),intent:LOCAL,payload:{},status:'PENDING',

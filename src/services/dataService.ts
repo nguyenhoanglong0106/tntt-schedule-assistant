@@ -5,6 +5,7 @@ import { forgetCheckin, rememberCheckin, UNDO_MINUTES, undoTokenFor } from '@/se
 import type { AppData, Attendance, AttendanceStatus, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
 import { normalizeVi } from '@/utils/normalize'
 import { isRetiredTask } from '@/utils/kpi'
+import { listEvents } from '@/services/eventService'
 
 const DEMO_KEY = 'tntt-demo-data-v1'
 const DEMO_PROFILE_KEY = 'tntt-demo-profile-v1'
@@ -46,7 +47,11 @@ export async function bootstrapProfile(fullName: string): Promise<Profile> {
 }
 
 export async function loadAppData(): Promise<AppData> {
-  if (!isSupabaseConfigured || !supabase) return readDemo()
+  if (!isSupabaseConfigured || !supabase) {
+    const data=readDemo()
+    const org=await listEvents()
+    return {...data,orgEvents:org.events,orgMarks:org.marks}
+  }
   const [branchesR, tasksR, membersR, classesR, schedulesR, rotationR, assigneesR, remindersR, notificationsR, taskTimesR, attendanceR, checkinsR] = await Promise.all([
     supabase.from('branches').select('id,code,name,color_hex,rotation_index').order('rotation_index'),
     supabase.from('task_types').select('id,code,name,icon').eq('active', true).order('sort_order'),
@@ -67,6 +72,7 @@ export async function loadAppData(): Promise<AppData> {
   if (attendanceR.error) console.warn('[loadAppData] attendance table missing – run the attendance migration')
   // Same for self check-in until its migration runs
   if (checkinsR.error && checkinsR.error.code !== 'PGRST205') throw checkinsR.error
+  const org=await listEvents()
   const assignees = assigneesR.data ?? []
   const reminders = remindersR.data ?? []
   return {
@@ -86,6 +92,8 @@ export async function loadAppData(): Promise<AppData> {
     taskTypeBranchTimes:(taskTimesR.data??[]).map((x:any)=>({taskTypeId:x.task_type_id,branchId:x.branch_id,startTime:x.start_time?.slice(0,5),fixedDayOfWeek:x.fixed_day_of_week})),
     attendance:(attendanceR.data??[]).map((x:any)=>({scheduleId:x.schedule_id,memberId:x.member_id,classId:x.class_id,status:x.status,isSubstitute:x.is_substitute})),
     checkins:(checkinsR.data??[]).map((x:any)=>({id:x.id,scheduleId:x.schedule_id,memberId:x.member_id,checkedInAt:x.checked_in_at})),
+    orgEvents:org.events,
+    orgMarks:org.marks,
   }
 }
 
@@ -265,6 +273,18 @@ export async function deactivateClass(id:string):Promise<void>{
 export function setDemoProfile(profile:Profile){localStorage.setItem(DEMO_PROFILE_KEY,JSON.stringify(profile))}
 
 export async function markNotificationRead(id:string):Promise<void>{ if(!isSupabaseConfigured||!supabase)return; const{error}=await supabase.from('notifications').update({read_at:new Date().toISOString()}).eq('id',id);if(error)throw error }
+export async function deleteNotification(id:string):Promise<void>{
+  if(!isSupabaseConfigured||!supabase){
+    const d=readDemo();d.notifications=d.notifications.filter(n=>n.id!==id);writeDemo(d);return
+  }
+  const {error}=await supabase.from('notifications').delete().eq('id',id);if(error)throw error
+}
+export async function deleteReadNotifications():Promise<void>{
+  if(!isSupabaseConfigured||!supabase){
+    const d=readDemo();d.notifications=d.notifications.filter(n=>!n.readAt);writeDemo(d);return
+  }
+  const {error}=await supabase.from('notifications').delete().not('read_at','is',null);if(error)throw error
+}
 
 
 export async function copyWeek(sourceWeekStart:string,targetWeekStart:string,branchId:string|null):Promise<number>{

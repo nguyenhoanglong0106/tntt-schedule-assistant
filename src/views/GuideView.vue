@@ -7,7 +7,7 @@ import { outboxIds } from '@/services/attendanceOutbox'
 import { latestUnseenMeeting, recentMeetings } from '@/services/meetingService'
 import { breakfastGlance } from '@/services/breakfastService'
 import { deadlineDay, isOpen, upcomingBreakfast } from '@/utils/breakfast'
-import { checkinWindow, hasPeople, pendingAttendance, pendingCheckins, periodRange } from '@/utils/kpi'
+import { checkinWindow, hasPeople, pendingAttendance, pendingCheckins } from '@/utils/kpi'
 import { isSecretary } from '@/utils/roles'
 import type { Role } from '@/types'
 import BranchBadge from '@/components/BranchBadge.vue'
@@ -43,17 +43,12 @@ const tips=computed(():Tip[]=>{
   const d=state.data,p=state.profile;if(!d||!p)return []
   const mine=(branchId:string)=>p.role==='SUPER_ADMIN'||branchId===p.branchId
   const out:Tip[]=[]
-  const toMark=pendingAttendance(d,p,todayISO()).length
-  if(toMark)out.push({icon:'📋',text:`Có ${toMark} công việc đã diễn ra nhưng chưa điểm danh.`,action:'Điểm danh',to:'/attendance'})
+  const toMark=pendingAttendance(d,p,todayISO(),0).length
+  if(toMark)out.push({icon:'📋',text:`Có ${toMark} công việc hôm nay cần điểm danh.`,action:'Điểm danh',to:'/attendance/schedules'})
   const toReview=pendingCheckins(d,p).reduce((n,x)=>n+x.checkins.length,0)
-  if(toReview)out.push({icon:'🙋',text:`Có ${toReview} lượt thành viên tự check-in đang chờ bạn kiểm tra.`,action:'Duyệt',to:'/attendance'})
+  if(toReview)out.push({icon:'🙋',text:`Có ${toReview} lượt thành viên tự check-in đang chờ bạn kiểm tra.`,action:'Duyệt',to:'/attendance/schedules'})
   if(isSecretary(p)&&d.schedules.some(s=>s.branchId===p.branchId&&hasPeople(s,d)&&checkinWindow(s,d,todayISO())==='open'))out.push({icon:'🙋',text:'Ngành có công việc hôm nay đang mở check-in. Ai đã tham gia hãy tự check-in.',action:'Check-in',to:'/checkin'})
-  // Older than the 30-day list, but still in this school year: only reachable through "Điểm danh bù"
-  const today=todayISO();const yearStart=periodRange('schoolYear',today).from
-  const sinceStart=Math.round((Date.parse(today)-Date.parse(yearStart))/86400000)
-  const older=sinceStart>30?pendingAttendance(d,p,today,sinceStart).length-toMark:0
-  if(older>0)out.push({icon:'📅',text:`Còn ${older} buổi cũ (quá 30 ngày) chưa điểm danh trong năm học này.`,action:'Điểm danh bù',to:'/attendance'})
-  if(outboxIds.value.length)out.push({icon:'⏳',text:`${outboxIds.value.length} buổi điểm danh lưu lúc mất mạng đang chờ gửi.`,action:'Xem',to:'/attendance'})
+  if(outboxIds.value.length)out.push({icon:'⏳',text:`${outboxIds.value.length} buổi điểm danh lưu lúc mất mạng đang chờ gửi.`,action:'Xem',to:'/attendance/schedules'})
   if(unseenMeeting.value)out.push({icon:'📁',text:`Có tài liệu họp mới: ${unseenMeeting.value.title}.`,action:'Xem',to:'/meetings'})
   if(bf.value&&(bf.value.status?.status??'OPEN')==='OPEN'){
     const g=bf.value,dm=(x:string)=>`${x.slice(8,10)}/${x.slice(5,7)}`
@@ -94,7 +89,7 @@ const aiSection=(superAdmin:boolean):Section=>({icon:'✨',title:'Hỏi AI & đi
 const mapSection=(role:Role):Section=>({icon:'🧭',title:'App có gì, ở đâu',steps:[
   '<b>🏠 Trang chủ</b>: việc cần xử lý và lịch hôm nay.',
   role==='BRANCH_SECRETARY'?'<b>📅 Lịch</b>: lịch tuần của ngành và các ngành khác, đọc sách, công tác của Đoàn (vd vệ sinh).':'<b>📅 Lịch</b>: lịch phân công tuần, ＋ Tạo lịch, 📋 Sao chép tuần trước, 🖼️ Xuất ảnh; công tác của Đoàn có nhãn <b>Cả Đoàn</b>.',
-  role==='BRANCH_SECRETARY'?'<b>🙋 Check-in</b>: báo mình đã tham gia công việc hôm nay.':'<b>📋 Điểm danh</b>: 3 tab <b>Phân công · Công tác · Họp</b>.',
+  role==='BRANCH_SECRETARY'?'<b>🙋 Check-in</b>: báo mình đã tham gia công việc hôm nay.':'<b>📋 Điểm danh</b> mở <b>Công tác</b> và <b>Họp</b>. Lịch hôm nay và check-in chờ duyệt hiện ở <b>Trang chủ</b> hoặc <b>Nhắc việc</b>.',
   role==='BRANCH_SECRETARY'?'<b>✨ AI</b>: hỏi lịch, nhờ soạn tin gửi nhóm.':'<b>✨ AI</b>: hỏi lịch, soạn tin, <b>✅ Điểm danh nhanh</b>'+(role==='SUPER_ADMIN'?', <b>🛠️ Tạo công tác</b>':'')+'.',
   '<b>🔔 Nhắc việc</b>: bật thông báo điện thoại'+(role==='BRANCH_SECRETARY'?', lịch sắp tới.':', việc cần điểm danh, lịch sắp tới.'),
   role==='SUPER_ADMIN'?'<b>👤 Cá nhân</b>: hướng dẫn, cài app, 📁 Họp tháng, 🍜 Ăn sáng, 👥 Thành viên, 📊 Thống kê &amp; báo cáo (cả <b>Xuất Excel</b>), ⚙️ Cài đặt, 📦 Phiên bản.'
@@ -116,7 +111,7 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       'Bấm vào một lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b> cho nhanh; <b>🖼️ Xuất ảnh</b> để gửi lịch tuần vào Zalo.',
       'Công tác của Đoàn (vd vệ sinh) hiện trong Lịch với nhãn <b>Cả Đoàn</b>.']},
     {icon:'📋',title:'Điểm danh',steps:[
-      '<b>📋 Điểm danh</b> (thanh dưới) có 3 tab: <b>Phân công</b> (lịch các ngành, duyệt 🙋 check-in, điểm danh bù) · <b>Công tác</b> · <b>Họp</b>.',
+      '<b>📋 Điểm danh</b> (thanh dưới) có hai tab <b>Công tác</b> và <b>Họp</b>. Điểm danh lịch hôm nay hoặc duyệt check-in từ <b>Trang chủ</b> hay <b>Nhắc việc</b>.',
       'Tab <b>Công tác → ＋ Tạo buổi công tác</b>: <b>📅 Một ngày</b>, <b>🗓️ Nhiều ngày</b> hoặc <b>🔁 Hằng tuần</b> (vd vệ sinh mỗi CN); bấm vào ngày để bỏ ngày nghỉ.',
       'Bấm vào một buổi → chọn từng ngành → mặc định <b>Có mặt</b>, chỉ bấm người trễ / vắng → <b>Lưu</b>. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.',
       TWO_MARKERS,HISTORY],
@@ -144,9 +139,9 @@ const GUIDES:Record<Role,{label:string;summary:string;sections:Section[]}>={
       'Bấm vào lịch để <b>sửa / xóa</b>; <b>📋 Sao chép lịch tuần trước</b>; <b>🖼️ Xuất ảnh</b> gửi Zalo.',
       'Tuần ngành mình đọc sách: bấm ô <b>📖 Đọc sách</b> trong Lịch để nhập người đọc.']},
     {icon:'📋',title:'Điểm danh',steps:[
-      '<b>📋 Điểm danh</b> (thanh dưới): tab <b>Phân công</b> cho lịch ngành mình, <b>Công tác</b> và <b>Họp</b> của Đoàn (bạn điểm danh giúp ngành mình). Mặc định có mặt, chỉ đổi người trễ / vắng → <b>Lưu</b>.',
-      'Thành viên <b>tự check-in</b> qua tài khoản thư ký → tab Phân công → <b>🙋 Chờ duyệt check-in</b>: sửa nếu cần rồi Lưu; check-in sai thì bấm <b>🗑</b>.',
-      'Quên thì <b>21:00</b> app nhắc; điểm danh bù trong tab Phân công. Mất sóng vẫn lưu được. Nhanh hơn: <b>✨ AI → ✅ Điểm danh nhanh</b>.',
+      'Mở <b>📋 Điểm danh</b> để điểm danh ngành mình trong buổi <b>Công tác</b> hoặc <b>Họp</b>. Với lịch hôm nay, bấm <b>Cần điểm danh</b> ở <b>Trang chủ</b> hay <b>Nhắc việc</b>.',
+      'Thành viên <b>tự check-in</b> qua tài khoản thư ký. Trưởng ngành mở <b>🙋 Chờ duyệt check-in</b> từ <b>Trang chủ</b> hay <b>Nhắc việc</b>, kiểm tra rồi lưu. Check-in sai thì bấm <b>🗑</b>.',
+      'Ứng dụng nhắc điểm danh lịch trong ngày lúc <b>21:00</b>. Khi mất sóng, ứng dụng lưu điểm danh lịch và tự gửi khi có mạng.',
       TWO_MARKERS,HISTORY],
      note:ATTENDANCE_NOTE},
     {icon:'🍜',title:'Ăn sáng Chủ nhật',steps:[

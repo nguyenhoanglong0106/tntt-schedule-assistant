@@ -46,7 +46,7 @@ function demoCommand(message:string,data:AppData,profile:Profile):AiResult{
   if(profile.role==='BRANCH_ADMIN'&&branchId!==profile.branchId)return{kind:'answer',text:'Bạn có thể xem lịch Ngành khác nhưng chỉ được chỉnh sửa dữ liệu của Ngành mình.'}
 
   const drafts:Draft[]=[]
-  const dayPattern=/(t2|thứ\s*2|thứ hai|t3|thứ\s*3|thứ ba|t5|thứ\s*5|thứ năm|cn|chủ nhật)\s+([^,.;]+)/giu
+  const dayPattern=/(t2|thứ\s*2|thứ hai|t3|thứ\s*3|thứ ba|t4|thứ\s*4|thứ tư|t5|thứ\s*5|thứ năm|t6|thứ\s*6|thứ sau|t7|thứ\s*7|thứ bay|cn|chủ nhật)\s+([^,.;]+)/iu
   let match:RegExpExecArray|null
   while((match=dayPattern.exec(message))){
     const dayKey=normalizeVi(match[1]).replace(/\s+/g,' '); const weekday=dayMap[dayKey]; if(weekday===undefined)continue

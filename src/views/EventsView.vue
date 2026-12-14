@@ -238,7 +238,7 @@ async function onBranchCleared(){await load();say('Đã bỏ điểm danh cả n
 .work-roster{display:grid;gap:8px}
 .branch-roster{min-width:0;display:grid;gap:4px;justify-items:start;padding-top:7px;border-top:1px solid #edf2f7}
 .helper-label{font-size:.7rem;color:#475569;font-weight:700}
-.roster-status{display:grid;grid-template-columns:5.25rem minmax(0,1fr);gap:5px;width:100%;color:#334155;font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
+.roster-status{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;width:100%;color:#334155;font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
 .roster-present b{color:#15803d}.roster-late b,.roster-excused b{color:#92400e}.roster-absent b{color:#b91c1c}
 .all{margin-left:auto;font-weight:900;color:#1d4ed8;font-size:.84rem}
 .todo{font-size:.78rem;font-weight:800;color:#b45309}

@@ -104,7 +104,7 @@ async function doExport(){
 .preview-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.preview-tabs::-webkit-scrollbar{display:none}
 .preview-tabs button{flex:none;border:1px solid #e2e8f0;background:#fff;border-radius:999px;padding:7px 10px;font-size:.76rem;font-weight:800;color:#475569}
 .preview-tabs button.on{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
-.table-wrap{width:100%;overflow:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff}
+.table-wrap{width:100%;max-height:45vh;overflow-y:auto;overflow-x:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff;box-sizing:border-box}
 table{width:100%;border-collapse:collapse;min-width:620px;font-size:.76rem}
 th,td{border-right:1px solid #eef2f7;border-bottom:1px solid #eef2f7;padding:7px 8px;text-align:left;white-space:nowrap}
 th{position:sticky;top:0;background:#1d4ed8;color:#fff;font-weight:900}

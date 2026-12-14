@@ -38,6 +38,10 @@ const suggestions=computed(()=>{
     {lead:true,label:'📋 Chưa điểm danh',q:isSuper?'Còn những buổi nào (lịch, công tác, họp) chưa điểm danh?':'Còn những buổi họp hay lịch ngành nào chưa điểm danh?'},
     {label:'🏆 Ai siêng nhất?',q:`Tháng này ai siêng năng nhất${branch}? Soạn tin khen ngắn để gửi nhóm`},
     {label:'🍜 Ăn sáng CN?',q:'Chủ nhật này ăn sáng món gì? Món nào đang dẫn, ngành nào chưa chọn món?'},
+    {label:'📥 Xuất Excel',q:'Xuất Excel báo cáo phân công và siêng năng'},
+    {label:'📁 Họp tháng',q:'Họp tháng là gì, làm sao tạo buổi họp?'},
+    {label:'🔔 Nhắc việc',q:'Bật thông báo nhắc việc điện thoại'},
+    {label:'📖 Hướng dẫn',q:'Làm sao tạo lịch phân công?'},
   ]
   // Thư ký ngành cannot act (attendance, creating công tác); creating công tác is Ban điều hành's
   return list.filter(c=>(!readOnly.value||!c.lead)&&(isSuper||!c.superOnly))

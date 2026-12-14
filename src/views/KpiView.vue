@@ -108,7 +108,7 @@ function closeReport(){reportMonth.value=null;if(route.query.report)router.repla
 .stats{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:.7rem;color:#475569;font-weight:700;white-space:normal}.stats .rate{margin-left:0;color:#15803d}
 .badges{display:flex;flex-wrap:nowrap;gap:4px;overflow-x:auto;scrollbar-width:none}.badges::-webkit-scrollbar{display:none}.badges span{flex:none;background:#eff6ff;color:#1e40af;border-radius:999px;padding:2px 6px;font-size:.66rem;font-weight:800}.badges .unmarked{background:#fff7ed;color:#c2410c}
 .sessions{border-top:1px dashed #e2e8f0;padding-top:7px;display:grid;gap:5px}
-.sess{display:grid;grid-template-columns:42px 1fr auto 30px;gap:6px;align-items:center;font-size:.76rem}.sess .d{color:#64748b;font-weight:800}.sess .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sess em{color:#16a34a;font-style:normal;font-weight:800}.sess .st{font-weight:800;white-space:nowrap}.sess b{text-align:right;color:#15803d}
+.sess{display:grid;grid-template-columns:42px minmax(0,1fr) auto 30px;gap:6px;align-items:center;font-size:.76rem}.sess .d{color:#64748b;font-weight:800}.sess .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sess em{color:#16a34a;font-style:normal;font-weight:800}.sess .st{font-weight:800;overflow-wrap:anywhere}.sess b{text-align:right;color:#15803d}
 .neg{color:#dc2626!important}
 .empty{color:#64748b;text-align:center;padding:24px 0}
 .idle{margin-top:14px;background:#fff;border:1px solid #e7edf5;border-radius:14px;padding:10px 12px;font-size:.82rem}.idle summary{font-weight:800;color:#475569;cursor:pointer}.idle p{margin:8px 0 0;color:#64748b}

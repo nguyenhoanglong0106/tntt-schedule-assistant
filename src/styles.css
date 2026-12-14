@@ -10,3 +10,8 @@
 
 /* Simple white and red background (the Đoàn's colours): white with a soft red tint from the top. Cards stay white. */
 .app-shell::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(50rem 20rem at 50% -10%,rgba(220,38,38,.13),transparent 70%),linear-gradient(180deg,#ffffff 0,#fff7f7 100%)}
+
+/* Mobile layout safety: keep media and long content inside screen width; force 16px font on inputs so iOS won't zoom on focus */
+img, video, object, embed, iframe, canvas, svg { max-width: 100%; height: auto; display: block; }
+input, select, textarea { font-size: 16px; }
+table { width: 100%; overflow-x: auto; display: block; }

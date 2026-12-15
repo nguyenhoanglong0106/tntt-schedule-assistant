@@ -13,7 +13,7 @@ let meetingsCache: { at: number; value: Awaited<ReturnType<typeof meetingDigest>
 let breakfastCache: { at: number; value: Awaited<ReturnType<typeof breakfastDigest>> | null } | null = null
 
 /** The coming Sunday breakfast as the Ăn sáng screen shows it: ranking, who has chosen, headcount, what was ordered */
-async function breakfastDigest(data: AppData, today: string) {
+export async function breakfastDigest(data: AppData, today: string) {
   const week = upcomingBreakfast(today); const d = await loadBreakfast(week)
   const branch = (id: string) => data.branches.find(b => b.id === id)?.name ?? ''
   const dish = (id: string) => d.items.find(i => i.id === id)?.name ?? ''

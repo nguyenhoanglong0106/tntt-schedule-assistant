@@ -1,14 +1,14 @@
-import { buildAiInsights } from '@/services/aiInsights'
+import { breakfastDigest, buildAiInsights } from '@/services/aiInsights'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import { savePendingAction, getPendingAction, saveSchedule } from '@/services/dataService'
 import type { AppData, PendingAction, Profile, Schedule, TaskCode } from '@/types'
 import { nextWeekdayInWeek, readingBranchForDate, startOfWeek, todayISO, weekLabel } from '@/utils/date'
 import { normalizeVi } from '@/utils/normalize'
 import { demoEventAction, quickMarkRows } from '@/services/aiDemoEvents'
-import { demoAnswer } from '@/services/aiDemoAnswers'
+import { breakfastAnswer, demoAnswer, type AppLink } from '@/services/aiDemoAnswers'
 import { createEvents, listEvents, saveEventMarks } from '@/services/eventService'
 
-type AiResult = { kind:'answer'; text:string } | { kind:'pending'; action:PendingAction } | { kind:'clarify'; text:string; retry?:boolean } | { kind:'share'; text:string }
+type AiResult = { kind:'answer'; text:string; link?:AppLink } | { kind:'pending'; action:PendingAction } | { kind:'clarify'; text:string; retry?:boolean } | { kind:'share'; text:string }
 export type ChatTurn = { from:'user'|'ai'; text:string }
 
 type Draft = { taskCode:TaskCode; date:string; branchId:string; startTime?:string|null; assigneeIds:string[] }
@@ -68,19 +68,30 @@ function demoCommand(message:string,data:AppData,profile:Profile):AiResult{
   return{kind:'pending',action}
 }
 
+/** The starter questions, answered from the app's data in every mode; null = not one it knows */
+export async function answerFromApp(message:string,data:AppData,profile:Profile):Promise<AiResult|null>{
+  if(/an sang/.test(normalizeVi(message)))return breakfastAnswer(await breakfastDigest(data,todayISO()))
+  // Without signal, the công tác loaded last time still answer the question
+  const {events,marks}=await listEvents().catch(()=>({events:data.orgEvents??[],marks:data.orgMarks??[]}))
+  return demoAnswer(message,{data,profile,today:todayISO(),events,marks,now:Date.now()})
+}
+
 export async function sendAiMessage(message:string,data:AppData,profile:Profile,history:ChatTurn[]=[]):Promise<AiResult>{
   if(isSupabaseConfigured&&supabase){
     const insights=await buildAiInsights(data,profile,todayISO()).catch(()=>null)
     const{data:result,error}=await supabase.functions.invoke('ai-chat',{body:{message,history,week_start:startOfWeek(todayISO()),insights}})
     if(error){
-      if(error.message==='Unauthorized')throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
-      throw new Error(error.message||'Không gọi được AI.')
+      // A refusal carries its reason in the response body; error.message only says "non-2xx status code"
+      const response=(error as any).context as Response|undefined
+      const reason=typeof response?.json==='function'?await response.json().then((b:any)=>String(b?.error??b?.message??'')).catch(()=>''):''
+      if(response?.status===401||/unauthorized/i.test(reason||error.message))throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
+      throw new Error(response?.status?`AI đang gặp lỗi, bạn thử lại sau ít giây nhé.${reason?` (${reason.slice(0,120)})`:''}`:'Không kết nối được AI. Hãy kiểm tra mạng rồi thử lại.')
     }
     return result as AiResult
   }
-  const {events,marks}=await listEvents()
   // Questions first (today, next week, group message, unmarked, most diligent), so "chưa điểm danh?" is never taken as marking
-  const ans=demoAnswer(message,{data,profile,today:todayISO(),events,marks}); if(ans)return ans
+  const ans=await answerFromApp(message,data,profile); if(ans)return ans
+  const {events}=await listEvents()
   // Công tác (vệ sinh…) and quick attendance are the whole Đoàn's, so no branch is asked for
   const ev=demoEventAction(message,{today:todayISO(),profile,branches:data.branches,members:data.members,events})
   if(ev){if(ev.kind==='pending')await savePendingAction(ev.action);return ev}

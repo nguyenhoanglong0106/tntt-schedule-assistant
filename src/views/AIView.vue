@@ -3,7 +3,9 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import ConfirmActionSheet from '@/components/ConfirmActionSheet.vue'
 import { useAiChat, type ChatMessage } from '@/composables/useAiChat'
 import { useApp } from '@/composables/useApp'
-import { confirmAiAction, sendAiMessage } from '@/services/aiService'
+import { answerFromApp, confirmAiAction, sendAiMessage } from '@/services/aiService'
+import { suggestionsFor, type Suggestion } from '@/services/aiSuggestions'
+import { isNetworkError } from '@/services/attendanceOutbox'
 import type { AttendanceStatus, OrgEvent, PendingAction } from '@/types'
 import { dmw, markPreview, parseAbsentees, quickMarkRows } from '@/services/aiDemoEvents'
 import { createEvents, eventMarks, listEvents, saveEventMarks } from '@/services/eventService'
@@ -25,32 +27,25 @@ const time=(at?:number)=>at?new Date(at).toLocaleTimeString('vi-VN',{hour:'2-dig
 // Group consecutive messages from the same side, like messaging apps: avatar and time only on the last one
 const lastOfGroup=(i:number)=>messages.value[i+1]?.from!==messages.value[i].from
 
-const suggestions=computed(()=>{
-  const branch=state.profile&&state.profile.role!=='SUPER_ADMIN'?' của ngành mình':''
-  const isSuper=state.profile?.role==='SUPER_ADMIN'
-  // A few short starters only; anything else can be typed. `steps` ones ask step by step in the app instead of going to the AI.
-  const list:{label:string;q:string;lead?:boolean;superOnly?:boolean;steps?:'mark'|'create'}[]=[
-    {label:'📅 Hôm nay có gì?',q:`Hôm nay có lịch gì${branch}? Ghi giờ và người phụ trách`},
-    {label:'🗓️ Lịch tuần sau',q:`Tuần sau có những lịch gì${branch}? Nhóm theo ngày, ghi giờ và người phụ trách`},
-    {label:'📋 Soạn tin tuần này',q:`Soạn tin nhắn lịch tuần này${branch} để gửi nhóm`},
-    {lead:true,steps:'mark',label:'✅ Điểm danh nhanh',q:''},
-    {lead:true,superOnly:true,steps:'create',label:'🛠️ Tạo công tác',q:''},
-    {lead:true,label:'📋 Chưa điểm danh',q:isSuper?'Còn những buổi nào (lịch, công tác, họp) chưa điểm danh?':'Còn những buổi họp hay lịch ngành nào chưa điểm danh?'},
-    {label:'🏆 Ai siêng nhất?',q:`Tháng này ai siêng năng nhất${branch}? Soạn tin khen ngắn để gửi nhóm`},
-    {label:'🍜 Ăn sáng CN?',q:'Chủ nhật này ăn sáng món gì? Món nào đang dẫn, ngành nào chưa chọn món?'},
-    {label:'📥 Xuất Excel',q:'Xuất Excel báo cáo phân công và siêng năng'},
-    {label:'📁 Họp tháng',q:'Họp tháng là gì, làm sao tạo buổi họp?'},
-    {label:'🔔 Nhắc việc',q:'Bật thông báo nhắc việc điện thoại'},
-    {label:'📖 Hướng dẫn',q:'Làm sao tạo lịch phân công?'},
-  ]
-  // Thư ký ngành cannot act (attendance, creating công tác); creating công tác is Ban điều hành's
-  return list.filter(c=>(!readOnly.value||!c.lead)&&(isSuper||!c.superOnly))
-})
+const suggestions=computed(()=>suggestionsFor(state.profile?.role))
 
-function pick(s:{q:string;steps?:'mark'|'create'}){
+function pick(s:Suggestion){
+  if(busy.value)return
+  // Another button while a step-by-step flow waits means "never mind", not an answer to it
+  flow.value=null
   if(s.steps==='create')startCreate()
   else if(s.steps==='mark')startMark()
-  else send(s.q)
+  else ask(s.q)
+}
+async function ask(q:string){
+  if(!state.data||!state.profile)return
+  pending.value=null;plan.value=null;busy.value=true;add({from:'user',text:q})
+  try{
+    const r=await answerFromApp(q,state.data,state.profile)
+    if(r&&r.kind!=='pending')add({from:'ai',text:r.text,share:r.kind==='share',link:r.kind==='answer'?r.link:undefined})
+    else add({from:'ai',text:'Tôi chưa trả lời được câu này. Bạn gõ câu hỏi bên dưới nhé.'})
+  }catch(e:any){add({from:'ai',text:`⚠️ ${isNetworkError(e)?'Không có mạng, chưa xem được.':(e?.message??'Không tải được dữ liệu')}`})}
+  finally{busy.value=false}
 }
 
 // ── Step by step, in the app (not the AI), with buttons in the chat ─────────
@@ -150,7 +145,7 @@ async function send(q=text.value.trim()){
     if(r.kind==='pending'){
       pending.value=r.action
       add({from:'ai',text:'Tôi đã hiểu yêu cầu. Vui lòng kiểm tra bản xem trước và xác nhận.',ctx:`[Bản xem trước, chờ xác nhận] ${r.action.previewTitle}\n${r.action.previewLines.join('\n')}`})
-    }else add({from:'ai',text:r.text,share:r.kind==='share',retry:r.kind==='clarify'&&r.retry?q:undefined})
+    }else add({from:'ai',text:r.text,share:r.kind==='share',link:r.kind==='answer'?r.link:undefined,retry:r.kind==='clarify'&&r.retry?q:undefined})
   }catch(e:any){add({from:'ai',text:`⚠️ ${e?.message??'Không xử lý được yêu cầu'}`,retry:q})}
   finally{busy.value=false}
 }
@@ -177,7 +172,7 @@ function mic(){const SR=(window as any).SpeechRecognition||(window as any).webki
 <main ref="chat" class="chat"><div class="thread" :class="{fresh}">
   <div v-for="(m,i) in messages" :key="i" class="msg" :class="[m.from,{last:lastOfGroup(i)}]">
     <img v-if="m.from==='ai'" class="avatar" :class="{hide:!lastOfGroup(i)}" src="/ai-avatar.svg" alt="">
-    <div class="col"><div class="bubble" :class="{share:m.share}">{{i===0&&readOnly?'Chào bạn 👋 Hãy hỏi về lịch của ngành (ai đọc sách, ai bán kem…), hoặc nhờ tôi soạn tin nhắn gửi nhóm.':m.text}}<button v-if="m.share" class="copy" @click="copy(i,m.text)">{{copied===i?'✓ Đã sao chép':'📋 Sao chép'}}</button><button v-if="m.retry&&i===messages.length-1" class="retry" :disabled="busy" @click="retry(i)">🔄 Thử lại</button><div v-if="m.choices&&i===messages.length-1&&flow" class="choices"><button v-for="c in m.choices" :key="c" :disabled="busy" @click="send(c)">{{c}}</button></div></div><small v-if="lastOfGroup(i)&&m.at" class="time">{{time(m.at)}}</small></div>
+    <div class="col"><div class="bubble" :class="{share:m.share}">{{i===0&&readOnly?'Chào bạn 👋 Hãy hỏi về lịch của ngành (ai đọc sách, ai bán kem…), hoặc nhờ tôi soạn tin nhắn gửi nhóm.':m.text}}<button v-if="m.share" class="copy" @click="copy(i,m.text)">{{copied===i?'✓ Đã sao chép':'📋 Sao chép'}}</button><RouterLink v-if="m.link" class="go" :to="m.link.to">{{m.link.label}} ›</RouterLink><button v-if="m.retry&&i===messages.length-1" class="retry" :disabled="busy" @click="retry(i)">🔄 Thử lại</button><div v-if="m.choices&&i===messages.length-1&&flow" class="choices"><button v-for="c in m.choices" :key="c" :disabled="busy" @click="send(c)">{{c}}</button></div></div><small v-if="lastOfGroup(i)&&m.at" class="time">{{time(m.at)}}</small></div>
   </div>
   <div v-if="fresh" class="starters"><button v-for="s in suggestions" :key="s.label" @click="pick(s)">{{s.label}}</button></div>
   <div v-if="busy" class="msg ai last"><img class="avatar" src="/ai-avatar.svg" alt=""><div class="col"><div class="bubble typing"><i></i><i></i><i></i></div></div></div>
@@ -207,6 +202,7 @@ function mic(){const SR=(window as any).SpeechRecognition||(window as any).webki
 .retry{display:block;margin-top:8px;border:0;background:#1d4ed8;color:#fff;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.8rem}.retry:disabled{opacity:.5}
 .choices{display:grid;gap:6px;margin-top:9px}.choices button{border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:12px;padding:9px 11px;font-weight:800;font-size:.86rem;text-align:left}.choices button:disabled{opacity:.5}
 .copy{display:block;margin-top:9px;border:0;background:#16a34a;color:#fff;border-radius:10px;padding:7px 11px;font-weight:800;font-size:.8rem}
+.go{display:inline-block;margin-top:9px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:10px;padding:8px 12px;font-weight:800;font-size:.82rem;text-decoration:none}
 .typing{display:flex;gap:4px;padding:13px 14px}.typing i{width:7px;height:7px;border-radius:50%;background:#94a3b8;animation:blink 1.2s infinite}.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
 @keyframes blink{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
 .ai-page footer{flex:none;background:#fff;border-top:1px solid #e2e8f0;padding:8px 10px}

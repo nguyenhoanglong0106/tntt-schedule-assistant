@@ -15,10 +15,13 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}))
     if (body?.test) {
       if (!stats.configured) return json({ error: 'FIREBASE_SERVICE_ACCOUNT chưa được cấu hình' }, 500)
-      const { data: subs, error } = await db.from('push_subscriptions').select('user_id')
+      // Only Ban điều hành, so a test does not disturb the branch leaders; {"test":true,"all":true} reaches everyone
+      const query = db.from('profiles').select('id')
+      const { data: people, error } = body.all === true ? await query : await query.eq('role', 'SUPER_ADMIN')
       if (error) throw error
-      const userIds = [...new Set((subs ?? []).map(s => s.user_id))]
-      for (const uid of userIds) await pushToUser(uid, { title: '🔔 Thử thông báo TNTT', body: 'Nếu bạn thấy tin này, thông báo đã hoạt động.', url: '/reminders' })
+      const userIds = (people ?? []).map(p => p.id)
+      const at = new Date(Date.now() + 7 * 3600_000).toISOString().slice(11, 16)
+      for (const uid of userIds) await pushToUser(uid, { title: '🔔 Thử thông báo TNTT', body: `Tin thử lúc ${at}. Nếu bạn thấy tin này, thông báo đã hoạt động.`, url: '/reminders' })
       return json({ ok: true, test: true, users: userIds.length, sent: stats.sent, failed: stats.failed, errors: stats.errors })
     }
 

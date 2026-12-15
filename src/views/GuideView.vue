@@ -81,9 +81,10 @@ type Section={icon:string;title:string;steps:string[];note?:string}
 const IPHONE='<b>iPhone:</b> mở web bằng Safari → Chia sẻ → <b>Thêm vào MH chính</b> (xem từng bước ở <b>Cá nhân → 📲 Cài app vào điện thoại</b>) → mở app từ biểu tượng đó rồi mới bật thông báo (iOS 16.4 trở lên).<br>Mỗi máy chỉ nhận thông báo của <b>tài khoản bật thông báo gần nhất</b> trên máy đó; đăng xuất là máy thôi nhận.'
 const aiSection=(superAdmin:boolean):Section=>({icon:'✨',title:'Hỏi AI & điểm danh nhanh',steps:[
   'Bấm <b>✨ AI</b> giữa thanh dưới, chọn một <b>gợi ý</b> hoặc gõ câu tự nhiên (<i>“Chủ nhật này ai bán kem?”</i>).',
-  `<b>✅ Điểm danh nhanh</b>: chọn buổi công tác hoặc họp → nhập <b>người vắng</b> (<i>“An, Bình trễ, Chi có phép”</i>) hoặc bấm <b>✅ Đủ</b> → Xác nhận. ${superAdmin?'Cả Đoàn':'Ngành bạn'} mặc định có mặt.`,
-  ...(superAdmin?['<b>🛠️ Tạo công tác</b>: nhập tên (hôm nay) → nhập người vắng, <i>“Đủ”</i> hoặc <i>“Chỉ tạo”</i>. Nhiều ngày thì gõ: <i>“Tạo vệ sinh Nhà Giáo Lý mỗi Chủ nhật đến hết tháng 2”</i>.']:[]),
-  'AI luôn hiện <b>bản xem trước</b>, bấm <b>Xác nhận</b> mới lưu. AI còn soạn tin để 📋 Sao chép gửi Zalo; báo quá tải thì đợi vài giây rồi <b>🔄 Thử lại</b>.',
+  ...(superAdmin?[`<b>✅ Điểm danh nhanh</b>: chọn buổi công tác hoặc họp → nhập <b>người vắng</b> (<i>“An, Bình trễ, Chi có phép”</i>) hoặc bấm <b>✅ Đủ</b> → Xác nhận. Người ngành khác đến phụ: <i>“Long hỗ trợ”</i>. ${superAdmin?'Cả Đoàn':'Ngành bạn'} mặc định có mặt.`,
+  '<b>🛠️ Tạo công tác</b>: nhập tên → ngày giờ (<i>“CN này 19:30”</i>, <i>“mỗi Chủ nhật đến hết tháng 2”</i>) → chọn ngành hoặc Cả Đoàn → Xác nhận. Buổi đã tới giờ thì điểm danh luôn được.']:[]),
+  '<b>🙋 Xếp người</b>: chọn việc, app gợi ý người ít được giao nhất. <b>⚠️ Ai vắng nhiều?</b> có sẵn tin hỏi thăm. Gõ tên một người để xem lớp, số buổi và điểm từng năm.',
+  'AI luôn hiện <b>bản xem trước</b>, bấm <b>Xác nhận</b> mới lưu; lỡ nhầm thì bấm <b>↩️ Hoàn tác</b> trong 15 phút. Nút gợi ý lấy dữ liệu ngay trong app; câu tự gõ được gửi tới Google Gemini, nên đừng gõ chuyện riêng tư. AI còn soạn tin để 📋 Sao chép gửi Zalo; báo quá tải thì đợi vài giây rồi <b>🔄 Thử lại</b>.',
   'Quên chỗ nào? Hỏi AI: <i>“Xuất Excel ở đâu?”</i>, <i>“Điểm danh họp ở đâu?”</i>, AI chỉ đường.']})
 // Where everything is, by the bottom bar
 const mapSection=(role:Role):Section=>({icon:'🧭',title:'App có gì, ở đâu',steps:[

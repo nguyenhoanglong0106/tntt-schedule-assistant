@@ -3,14 +3,16 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import ConfirmActionSheet from '@/components/ConfirmActionSheet.vue'
 import { useAiChat, type ChatMessage } from '@/composables/useAiChat'
 import { useApp } from '@/composables/useApp'
-import { answerFromApp, confirmAiAction, sendAiMessage } from '@/services/aiService'
+import { answerFromApp, confirmAiAction, sendAiMessage, undoAi, UNDO_FOR_MS, type Undo } from '@/services/aiService'
+import { ASSIGN_TASKS, branchesIn, candidates, findPeople, hasBegun, nextOpenDate, outsidersOf, parseWhen, personAnswer, type Candidate } from '@/services/aiSteps'
+import { saveSchedule } from '@/services/dataService'
 import { suggestionsFor, type Suggestion } from '@/services/aiSuggestions'
 import { isNetworkError } from '@/services/attendanceOutbox'
-import type { AttendanceStatus, OrgEvent, PendingAction } from '@/types'
-import { dmw, markPreview, parseAbsentees, quickMarkRows } from '@/services/aiDemoEvents'
+import type { AttendanceStatus, Branch, Member, OrgEvent, PendingAction, TaskType } from '@/types'
+import { dmw, markPreview, parseAbsentees, parseTime, quickMarkRows } from '@/services/aiDemoEvents'
 import { createEvents, eventMarks, listEvents, saveEventMarks } from '@/services/eventService'
 import { normalizeVi } from '@/utils/normalize'
-import { addDays, startOfWeek, weekLabel, todayISO } from '@/utils/date'
+import { addDays, nextWeekdayInWeek, startOfWeek, weekLabel, todayISO } from '@/utils/date'
 import { eventBranchIds, eventScopeLabel, isScoped } from '@/utils/eventScope'
 const {state,refresh,readOnly}=useApp();const {messages,reset,history}=useAiChat()
 const text=ref('');const busy=ref(false);const pending=ref<PendingAction|null>(null);const listening=ref(false);const copied=ref<number|null>(null);const chat=ref<HTMLElement|null>(null);const input=ref<HTMLTextAreaElement|null>(null)
@@ -35,39 +37,85 @@ function pick(s:Suggestion){
   flow.value=null
   if(s.steps==='create')startCreate()
   else if(s.steps==='mark')startMark()
+  else if(s.steps==='person')startPerson()
+  else if(s.steps==='assign')startAssign()
   else ask(s.q)
+}
+function show(r:{kind:string;text:string;link?:{label:string;to:string};message?:string},retry?:string){
+  add({from:'ai',text:r.text,share:r.kind==='share',link:r.link,retry})
+  if(r.message)add({from:'ai',text:r.message,share:true})
 }
 async function ask(q:string){
   if(!state.data||!state.profile)return
   pending.value=null;plan.value=null;busy.value=true;add({from:'user',text:q})
   try{
     const r=await answerFromApp(q,state.data,state.profile)
-    if(r&&r.kind!=='pending')add({from:'ai',text:r.text,share:r.kind==='share',link:r.kind==='answer'?r.link:undefined})
+    if(r&&r.kind!=='pending')show(r)
     else add({from:'ai',text:'Tôi chưa trả lời được câu này. Bạn gõ câu hỏi bên dưới nhé.'})
   }catch(e:any){add({from:'ai',text:`⚠️ ${isNetworkError(e)?'Không có mạng, chưa xem được.':(e?.message??'Không tải được dữ liệu')}`})}
   finally{busy.value=false}
 }
 
 // ── Step by step, in the app (not the AI), with buttons in the chat ─────────
-//   🛠️ Tạo công tác:    name → điểm danh luôn? (người vắng / Đủ / Chỉ tạo) → preview → confirm
-//   ✅ Điểm danh nhanh: pick a recent công tác or meeting → người vắng / Đủ → preview → confirm
-// Everyone in scope starts present (Ban điều hành: every branch, a leader: their own); the people named override.
+//   🛠️ Tạo công tác:    name → day & hour → branches → điểm danh luôn? (only once it has begun) → preview → confirm
+//   ✅ Điểm danh nhanh: pick a recent công tác or meeting → người vắng / hỗ trợ / Đủ → preview → confirm
+//   👤 Xem một người:   name → classes, attendance and points by school year
+//   🙋 Xếp người:       job → branch → who did it least → preview → confirm
+// Everyone in scope starts present; the people named override.
 type Mark={memberId:string;status:AttendanceStatus}
-type Flow={step:'title'}|{step:'absent';title:string}|{step:'pick';events:OrgEvent[];labels:string[]}|{step:'marks';event:OrgEvent}
+type Draft={title:string;dates:string[];time:string|null;branchIds:string[]|null}
+type Flow={step:'title'}|{step:'when';title:string}|{step:'time';title:string;dates:string[]}|{step:'branches';title:string;dates:string[];time:string|null;picked:string[]}|{step:'absent';draft:Draft}
+  |{step:'pick';events:OrgEvent[];labels:string[]}|{step:'marks';event:OrgEvent}
+  |{step:'person'}|{step:'task';tasks:TaskType[];labels:string[]}|{step:'assignBranch';task:TaskType;branches:Branch[]}|{step:'assignees';task:TaskType;branch:Branch;date:string;people:Candidate[];labels:string[];picked:string[]}
 const flow=ref<Flow|null>(null)
-const plan=ref<{title:string;date:string;eventId:string|null;branchIds:string[];marks:Mark[]|null}|null>(null)
+const PLACEHOLDER:Record<Flow['step'],string>={title:'Nhập tên công tác…',when:'Ngày, giờ, vd: CN này 19:30',time:'Giờ, vd: 19:30',branches:'Chọn ngành ở trên…',absent:'Người vắng, vd: An, Bình trễ',marks:'Người vắng, vd: An, Bình trễ',pick:'Bấm chọn buổi ở trên…',person:'Nhập tên, vd: Hoàng Long',task:'Bấm chọn việc ở trên…',assignBranch:'Bấm chọn ngành ở trên…',assignees:'Chọn người ở trên…'}
+type Plan={t:'event';draft:Draft|null;event:OrgEvent|null;branchIds:string[];marks:Mark[]|null}|{t:'assign';task:TaskType;branch:Branch;date:string;people:Member[]}
+const plan=ref<Plan|null>(null)
 const LOCAL='LOCAL_STEPS'
-const ALL_PRESENT='✅ Đủ, không ai vắng';const ONLY_CREATE='⏭️ Chỉ tạo, chưa điểm danh'
+const ALL_PRESENT='✅ Đủ, không ai vắng';const ONLY_CREATE='⏭️ Chỉ tạo, chưa điểm danh';const WHOLE='⛪ Cả Đoàn';const DONE='✔️ Xong';const NO_TIME='Không ghi giờ'
+/** A công tác about to be created, seen as an event so the same scope rules apply */
+const asEvent=(d:Draft):OrgEvent=>({id:'',kind:'WORK',title:d.title,date:d.dates[0],startTime:d.time,notes:null,createdAt:'',branchIds:d.branchIds})
 const scopeIds=(event?:OrgEvent)=>{const p=state.profile,d=state.data;if(!p||!d)return[];const allowed=event?eventBranchIds(event,d.branches):d.branches.map(b=>b.id);return p.role==='SUPER_ADMIN'?allowed:allowed.filter(id=>id===p.branchId)}
-const scopeText=(event?:OrgEvent)=>{const ids=scopeIds(event),d=state.data;if(event&&isScoped(event))return`${eventScopeLabel(event,d?.branches??[])} mặc định có mặt`;return state.profile?.role==='SUPER_ADMIN'?'Cả Đoàn mặc định có mặt':'Ngành bạn mặc định có mặt'}
-const askAbsent='Nhập tên người vắng, cách nhau bằng dấu phẩy. Ai trễ hoặc có phép thì thêm chữ “trễ” / “có phép” sau tên (vd: An, Bình trễ, Chi có phép).'
+const scopeText=(event:OrgEvent)=>`${eventScopeLabel(event,state.data?.branches??[])} mặc định có mặt`
+const askAbsent=(event:OrgEvent)=>`Nhập tên người vắng, cách nhau bằng dấu phẩy. Ai trễ hoặc có phép thì thêm chữ “trễ” / “có phép” sau tên (vd: An, Bình trễ, Chi có phép).${isScoped(event)?' Người ngành khác đến phụ: “Long hỗ trợ”.':''}`
 function begin(label:string){pending.value=null;plan.value=null;add({from:'user',text:label})}
+// Choices that are ticked one after another until "Xong"
+const multi=computed(()=>flow.value?.step==='branches'||flow.value?.step==='assignees')
+const isPicked=(c:string)=>(flow.value?.step==='branches'||flow.value?.step==='assignees')&&flow.value.picked.includes(c)
+function choose(c:string){
+  const f=flow.value
+  if(f&&(f.step==='branches'||f.step==='assignees')&&c!==WHOLE&&c!==DONE){f.picked=f.picked.includes(c)?f.picked.filter(x=>x!==c):[...f.picked,c];return}
+  send(c===DONE&&f&&'picked' in f?(f.picked.map(x=>x.split(' · ')[0]).join(', ')||DONE):c)
+}
 function startCreate(){
   if(state.profile?.role!=='SUPER_ADMIN')return
   if(busy.value)return
   begin('🛠️ Tạo công tác');flow.value={step:'title'}
-  add({from:'ai',text:`Tên công tác là gì? (vd: Vệ sinh Nhà Giáo Lý)\nCông tác được tạo cho hôm nay, ${dmw(todayISO())}. Gõ “hủy” để dừng.`})
+  add({from:'ai',text:'Tên công tác là gì? (vd: Vệ sinh Nhà Giáo Lý)\nGõ “hủy” để dừng.'})
   nextTick(()=>input.value?.focus())
+}
+function startPerson(){
+  begin('👤 Xem một người');flow.value={step:'person'}
+  add({from:'ai',text:'Bạn muốn xem ai? Nhập tên, vd: Hoàng Long.'})
+  nextTick(()=>input.value?.focus())
+}
+function startAssign(){
+  const d=state.data;if(!d)return
+  begin('🙋 Xếp người')
+  const tasks=ASSIGN_TASKS.map(code=>d.taskTypes.find(t=>t.code===code)).filter(Boolean) as TaskType[]
+  const labels=tasks.map(t=>`${t.icon} ${t.name}`)
+  flow.value={step:'task',tasks,labels}
+  add({from:'ai',text:'Xếp người cho việc gì? Tôi gợi ý người ít được giao việc đó nhất trong 60 ngày.',choices:labels})
+}
+/** After the job and branch are known: the next open day and who to ask */
+function offerPeople(task:TaskType,branch:Branch){
+  const d=state.data!;const date=nextOpenDate(d,task.code,branch.id,todayISO())
+  if(!date){flow.value=null;add({from:'ai',text:task.code==='READING'?`Ngành ${branch.name} chưa có ngày đọc sách nào còn trống trong 6 tuần tới.`:`${task.name} của ngành ${branch.name} đã có người trong 6 tuần tới.`,link:{label:'📅 Mở Lịch',to:'/calendar'}});return}
+  const people=candidates(d,task.code,branch.id,date).slice(0,8)
+  if(!people.length){flow.value=null;add({from:'ai',text:`Ngành ${branch.name} chưa có thành viên nào.`,link:{label:'👥 Mở Thành viên',to:'/people'}});return}
+  const labels=people.map(c=>`${c.member.fullName} · ${c.count} lần${c.last?`, gần nhất ${dmw(c.last)}`:''}${c.busy?' · tuần này đã có việc':''}`)
+  flow.value={step:'assignees',task,branch,date,people,labels,picked:[]}
+  add({from:'ai',text:`${task.icon} ${task.name} · ngành ${branch.name} · ${dmw(date)}\nChọn một hoặc nhiều người rồi bấm Xong. Người ít được giao nhất ở trên.`,choices:[...labels,DONE]})
 }
 async function startMark(){
   if(busy.value||!state.profile)return
@@ -85,59 +133,146 @@ async function startMark(){
   }catch(e:any){add({from:'ai',text:`⚠️ ${e?.message??'Không tải được danh sách buổi'}`})}
   finally{busy.value=false}
 }
+const absentStep=(event:OrgEvent)=>`${scopeText(event)}. ${askAbsent(event)}`
+function preview(title:string,lines:string[]){
+  pending.value={id:crypto.randomUUID(),intent:LOCAL,payload:{},status:'PENDING',previewTitle:title,previewLines:lines}
+  add({from:'ai',text:'Vui lòng kiểm tra bản xem trước và xác nhận.'})
+}
+const draftLines=(x:Draft)=>{
+  const same=(state.data?.orgEvents??[]).filter(e=>e.kind==='WORK'&&x.dates.includes(e.date)&&normalizeVi(e.title)===normalizeVi(x.title))
+  return[`“${x.title}” · ${x.dates.map(dmw).join(', ')}${x.time?` · ${x.time}`:''}`,`Ngành: ${eventScopeLabel(asEvent(x),state.data?.branches??[])}`,...(same.length?[`⚠️ Đã có buổi cùng tên ngày ${same.map(e=>dmw(e.date)).join(', ')}`]:[])]
+}
 function stepAnswer(q:string){
   const d=state.data;const f=flow.value;if(!d||!f)return
   add({from:'user',text:q});text.value=''
-  const n=normalizeVi(q)
+  const n=normalizeVi(q);const today=todayISO()
+  const again=(text:string,choices?:string[])=>add({from:'ai',text,choices})
   if(/^(huy|thoi|dung)$/.test(n)){flow.value=null;add({from:'ai',text:'Đã hủy, chưa lưu gì.'});return}
+  if(f.step==='person'){
+    const hits=findPeople(q,d)
+    if(!hits.length){again(`Tôi chưa tìm thấy “${q}”. Bạn nhập lại tên giúp tôi nhé.`);return}
+    if(hits.length>1&&!hits.every(h=>h.fullName===hits[0].fullName)){again(`Có ${hits.length} người khớp “${q}”. Bạn chọn một người nhé.`,hits.slice(0,8).map(h=>h.fullName));return}
+    flow.value=null
+    for(const h of hits)add({from:'ai',text:personAnswer(h,d,today)})
+    return
+  }
+  if(f.step==='task'){
+    const i=f.labels.indexOf(q);const task=f.tasks[i>=0?i:Number(n)-1]??f.tasks.find(t=>n.includes(normalizeVi(t.name)))
+    if(!task){again('Bạn bấm chọn một việc trong danh sách nhé.',f.labels);return}
+    const own=state.profile?.role==='SUPER_ADMIN'?null:d.branches.find(b=>b.id===state.profile?.branchId)
+    if(own){offerPeople(task,own);return}
+    flow.value={step:'assignBranch',task,branches:d.branches}
+    again('Ngành nào?',d.branches.map(b=>b.name))
+    return
+  }
+  if(f.step==='assignBranch'){
+    const id=branchesIn(q,f.branches)[0];const branch=f.branches.find(b=>b.id===id)
+    if(!branch){again('Bạn bấm chọn một ngành nhé.',f.branches.map(b=>b.name));return}
+    offerPeople(f.task,branch);return
+  }
+  if(f.step==='assignees'){
+    const typed=q.split(/[,;]|\s+và\s+/iu).map(x=>normalizeVi(x)).filter(Boolean)
+    const people=f.picked.length?f.labels.flatMap((l,i)=>f.picked.includes(l)?[f.people[i].member]:[]):typed.flatMap(x=>{const hits=findPeople(x,d).filter(m=>m.active&&m.branchId===f.branch.id);return hits.length===1?hits:[]})
+    if(!people.length){again('Bạn chọn ít nhất một người nhé.',[...f.labels,DONE]);return}
+    flow.value=null;plan.value={t:'assign',task:f.task,branch:f.branch,date:f.date,people}
+    preview('🙋 Xếp người',[`${f.task.icon} ${f.task.name} · ngành ${f.branch.name}`,dmw(f.date),...people.map(m=>`👤 ${m.fullName}`)])
+    return
+  }
   if(f.step==='title'){
     const title=q.replace(/^\s*(tạo\s+)?(buổi\s+)?(công tác\s*)?/iu,'').replace(/^[:\-\s]+/,'').trim().slice(0,200)
-    if(!title){add({from:'ai',text:'Bạn nhập tên công tác giúp tôi nhé.'});return}
-    flow.value={step:'absent',title}
-    add({from:'ai',text:`Công tác “${title}” · ${dmw(todayISO())}.\nBạn có muốn điểm danh luôn không? ${scopeText()}.\n${askAbsent}`,choices:[ALL_PRESENT,ONLY_CREATE]})
+    if(!title){again('Bạn nhập tên công tác giúp tôi nhé.');return}
+    flow.value={step:'when',title}
+    const sat=nextWeekdayInWeek(today,6),sun=nextWeekdayInWeek(today,0)
+    again(`Công tác “${title}” ngày nào, mấy giờ?\nBấm chọn hoặc gõ, vd: “CN này 19:30”, “20/12 và 27/12 lúc 7h”, “mỗi Chủ nhật đến hết tháng 2”.`,[...new Set([`Hôm nay ${dmw(today)}`,`Ngày mai ${dmw(addDays(today,1))}`,...[sat,sun].filter(x=>x>addDays(today,1)).map(dmw)])])
     return
+  }
+  const askBranches=(title:string,dates:string[],time:string|null)=>{
+    flow.value={step:'branches',title,dates,time,picked:[]}
+    again(`${dates.map(dmw).join(', ')}${time?` · ${time}`:''}.\nNgành nào tham gia? Chọn một hoặc nhiều ngành rồi bấm Xong.`,[WHOLE,...d.branches.map(b=>b.name),DONE])
+  }
+  if(f.step==='when'){
+    const r=parseWhen(q,today);if('error' in r){again(r.error);return}
+    if(r.time){askBranches(f.title,r.dates,r.time);return}
+    flow.value={step:'time',title:f.title,dates:r.dates}
+    again('Mấy giờ bắt đầu? Bấm chọn hoặc gõ, vd: 18:45.',['07:00','17:30','19:00','19:30',NO_TIME])
+    return
+  }
+  if(f.step==='time'){
+    const time=parseTime(n);if(!time&&!/^(khong|ko|k)\b/.test(n)){again('Bạn gõ giờ như 19:30, hoặc bấm “Không ghi giờ”.',['07:00','17:30','19:00','19:30',NO_TIME]);return}
+    askBranches(f.title,f.dates,time);return
+  }
+  if(f.step==='branches'){
+    const named=f.picked.length?d.branches.filter(b=>f.picked.includes(b.name)).map(b=>b.id):branchesIn(q,d.branches)
+    const whole=q===WHOLE||/ca doan|tat ca|het/.test(n)
+    if(!whole&&!named.length){again('Bạn chọn ít nhất một ngành, hoặc Cả Đoàn.',[WHOLE,...d.branches.map(b=>b.name),DONE]);f.picked=[];return}
+    const draft:Draft={title:f.title,dates:f.dates,time:f.time,branchIds:whole||named.length===d.branches.length?null:named}
+    // Attendance can only be taken once it has begun, for one day at a time
+    if(draft.dates.length===1&&hasBegun(draft.dates[0],draft.time)){
+      flow.value={step:'absent',draft}
+      again(`Buổi này đã tới giờ, bạn điểm danh luôn không?\n${absentStep(asEvent(draft))}`,[ALL_PRESENT,ONLY_CREATE]);return
+    }
+    flow.value=null;plan.value={t:'event',draft,event:null,branchIds:[],marks:null}
+    preview('🛠️ Tạo công tác',draftLines(draft));return
   }
   if(f.step==='pick'){
     const i=f.labels.indexOf(q);const k=i>=0?i:Number(n)-1
-    const event=f.events[k];if(!event){add({from:'ai',text:'Bạn bấm chọn một buổi trong danh sách nhé.',choices:f.labels});return}
+    const event=f.events[k];if(!event){again('Bạn bấm chọn một buổi trong danh sách nhé.',f.labels);return}
     flow.value={step:'marks',event}
-    add({from:'ai',text:`${event.kind==='MEETING'?'📁 Họp':'🛠️ Công tác'} “${event.title}” · ${dmw(event.date)}.\n${scopeText(event)}. ${askAbsent}`,choices:[ALL_PRESENT]})
+    again(`${event.kind==='MEETING'?'📁 Họp':'🛠️ Công tác'} “${event.title}” · ${dmw(event.date)}.\n${absentStep(event)}`,[ALL_PRESENT])
     return
   }
-  // Who was absent: a button, "đủ" / "không", or names
+  // Who was absent or helped: a button, "đủ" / "không", or names
+  const draft=f.step==='absent'?f.draft:null;const event=f.step==='marks'?f.event:asEvent(f.draft)
+  const allowed=scopeIds(event);const outsiders=isScoped(event)?outsidersOf(event,d.members):[]
   let marks:Mark[]|null
-  if(q===ONLY_CREATE||(f.step==='absent'&&/^(khong|ko|k|chua|khong can|khong diem danh)$/.test(n)))marks=null
+  if(q===ONLY_CREATE||(draft&&/^(khong|ko|k|chua|khong can|khong diem danh)$/.test(n)))marks=null
   else if(q===ALL_PRESENT||/^(du|du het|co mat het|ca doan co mat|khong ai vang|khong ai)$/.test(n))marks=[]
   else{
-    const allowed=f.step==='marks'?scopeIds(f.event):scopeIds()
-    const pool=d.members.filter(m=>allowed.includes(m.branchId))
-    const r=parseAbsentees(q,pool);if('error' in r){add({from:'ai',text:r.error,choices:f.step==='absent'?[ALL_PRESENT,ONLY_CREATE]:[ALL_PRESENT]});return}
+    const r=parseAbsentees(q,d.members.filter(m=>allowed.includes(m.branchId)),outsiders);if('error' in r){again(r.error,draft?[ALL_PRESENT,ONLY_CREATE]:[ALL_PRESENT]);return}
     marks=r.marks
   }
-  const branchIds=f.step==='absent'?d.branches.map(b=>b.id):scopeIds(f.event)
-  const title=f.step==='absent'?f.title:f.event.title,date=f.step==='absent'?todayISO():f.event.date
-  flow.value=null;plan.value={title,date,eventId:f.step==='marks'?f.event.id:null,branchIds,marks}
-  pending.value={id:crypto.randomUUID(),intent:LOCAL,payload:{},status:'PENDING',
-    previewTitle:f.step==='marks'?'📋 Điểm danh':marks?'🛠️ Tạo công tác & điểm danh':'🛠️ Tạo công tác',
-    previewLines:[`“${title}” · ${dmw(date)}`,...(marks?markPreview(branchIds,marks,d.branches,d.members):['Chưa điểm danh. Điểm danh sau bằng nút ✅ Điểm danh nhanh.'])]}
-  add({from:'ai',text:'Vui lòng kiểm tra bản xem trước và xác nhận.'})
+  flow.value=null;plan.value={t:'event',draft,event:draft?null:event,branchIds:allowed,marks}
+  preview(!draft?'📋 Điểm danh':marks?'🛠️ Tạo công tác & điểm danh':'🛠️ Tạo công tác',[
+    ...(draft?draftLines(draft):[`“${event.title}” · ${dmw(event.date)}`]),
+    ...(marks?markPreview(allowed,marks,d.branches,d.members,outsiders.map(m=>m.id)):['Chưa điểm danh. Điểm danh sau bằng nút ✅ Điểm danh nhanh.'])])
 }
-async function confirmSteps(){
-  const d=state.data,p=plan.value;if(!d||!p)return''
-  const id=p.eventId??(await createEvents({kind:'WORK',title:p.title,notes:null},[p.date]))[0]
-  const made=p.eventId?'':`Đã tạo công tác “${p.title}”`
-  if(!p.marks)return`${made}.`
-  const rows=quickMarkRows({allBranchIds:p.branchIds,marks:p.marks},d.members,p.eventId?await eventMarks(id):[])
+async function confirmSteps():Promise<{message:string;undo?:Undo}>{
+  const d=state.data,p=plan.value;if(!d||!p)return{message:''}
+  if(p.t==='assign'){
+    const saved=await saveSchedule({taskTypeId:p.task.id,taskCode:p.task.code,taskName:p.task.name,taskIcon:p.task.icon,branchId:p.branch.id,date:p.date,startTime:null,status:'ASSIGNED',notes:null,assignees:p.people.map(m=>({type:'MEMBER' as const,memberId:m.id,label:m.fullName})),reminderOffsets:[180],createdBy:state.profile?.id})
+    return{message:`Đã xếp ${p.people.map(m=>m.fullName).join(', ')} ${p.task.name.toLowerCase()} ngày ${dmw(p.date)}.`,undo:{t:'local',schedules:[saved.id]}}
+  }
+  const created=p.draft?await createEvents({kind:'WORK',title:p.draft.title,startTime:p.draft.time,notes:null,branchIds:p.draft.branchIds},p.draft.dates):[]
+  const made=p.draft?`Đã tạo ${created.length>1?`${created.length} buổi `:''}công tác “${p.draft.title}”`:''
+  if(!p.marks)return{message:`${made}.`,undo:{t:'local',events:created}}
+  const id=p.event?.id??created[0];const before=p.event?await eventMarks(id):[]
+  const rows=quickMarkRows({allBranchIds:p.branchIds,marks:p.marks},d.members,before)
   await saveEventMarks(id,rows)
-  const off=p.marks.filter(m=>m.status!=='PRESENT').length
-  return`${made?`${made} và đ`:'Đ'}ã điểm danh ${rows.length} người${off?` (${off} vắng/trễ/có phép)`:', tất cả có mặt'}.`
+  const inScope=new Set(d.members.filter(m=>p.branchIds.includes(m.branchId)).map(m=>m.id))
+  const off=p.marks.filter(m=>m.status!=='PRESENT'&&inScope.has(m.memberId)).length;const helpers=p.marks.filter(m=>!inScope.has(m.memberId)).length
+  return{message:`${made?`${made} và đ`:'Đ'}ã điểm danh ${rows.length-helpers} người${off?` (${off} vắng/trễ/có phép)`:', tất cả có mặt'}${helpers?`, thêm ${helpers} người hỗ trợ`:''}.`,
+    undo:{t:'local',events:created,marks:{eventId:id,before,after:rows.map(r=>({memberId:r.memberId,status:r.status}))}}}
 }
+async function undo(i:number){
+  const m=messages.value[i];if(!m?.undo||busy.value)return
+  if(Date.now()-(m.at??0)>UNDO_FOR_MS){m.undo=undefined;add({from:'ai',text:'Đã quá 15 phút nên không hoàn tác được nữa. Bạn sửa trực tiếp ở trang Lịch hoặc Điểm danh nhé.'});return}
+  if(!confirmDialog('Hoàn tác thay đổi vừa lưu?'))return
+  busy.value=true
+  try{const msg=await undoAi(m.undo);m.undo=undefined;add({from:'ai',text:`↩️ ${msg}`});await refresh()}
+  catch(e:any){add({from:'ai',text:`Chưa hoàn tác được: ${isNetworkError(e)?'không có mạng.':(e?.message??'lỗi không rõ')}`})}
+  finally{busy.value=false}
+}
+const confirmDialog=(q:string)=>window.confirm(q)
 function autoGrow(){const el=input.value;if(!el)return;el.style.height='auto';el.style.height=`${Math.min(el.scrollHeight,110)}px`}
 watch(text,()=>nextTick(autoGrow))
 
+/** Typed: the text is the answer, whatever was ticked before */
+function submit(){const f=flow.value;if(f&&'picked' in f&&text.value.trim())f.picked=[];send()}
 async function send(q=text.value.trim()){
   if(!q||busy.value||!state.data||!state.profile)return
   if(flow.value){stepAnswer(q);return}
+  const named=!readOnly.value&&/\S\s+\S/.test(q)?findPeople(q,state.data):[]
+  if(named.length===1){add({from:'user',text:q});text.value='';add({from:'ai',text:personAnswer(named[0],state.data,todayISO())});return}
   const past=history()
   add({from:'user',text:q});text.value='';busy.value=true
   try{
@@ -145,7 +280,7 @@ async function send(q=text.value.trim()){
     if(r.kind==='pending'){
       pending.value=r.action
       add({from:'ai',text:'Tôi đã hiểu yêu cầu. Vui lòng kiểm tra bản xem trước và xác nhận.',ctx:`[Bản xem trước, chờ xác nhận] ${r.action.previewTitle}\n${r.action.previewLines.join('\n')}`})
-    }else add({from:'ai',text:r.text,share:r.kind==='share',link:r.kind==='answer'?r.link:undefined,retry:r.kind==='clarify'&&r.retry?q:undefined})
+    }else show(r,r.kind==='clarify'&&r.retry?q:undefined)
   }catch(e:any){add({from:'ai',text:`⚠️ ${e?.message??'Không xử lý được yêu cầu'}`,retry:q})}
   finally{busy.value=false}
 }
@@ -154,8 +289,10 @@ function retry(i:number){const q=messages.value[i]?.retry;if(!q||busy.value)retu
 async function confirm(){
   if(!pending.value||!state.data)return;busy.value=true
   try{
-    const msg=pending.value.intent===LOCAL?await confirmSteps():(await confirmAiAction(pending.value.id,state.data)).message
-    add({from:'ai',text:`✅ ${msg}`});pending.value=null;plan.value=null;await refresh()
+    const r=pending.value.intent===LOCAL?await confirmSteps():await confirmAiAction(pending.value.id,state.data)
+    // Only the latest change offers ↩️ Hoàn tác
+    for(const m of messages.value)m.undo=undefined
+    add({from:'ai',text:`✅ ${r.message}`,undo:r.undo});pending.value=null;plan.value=null;await refresh()
   }catch(e:any){add({from:'ai',text:`Không thể lưu: ${e?.message??'Lỗi xác nhận'}`})}finally{busy.value=false}
 }
 function cancel(){pending.value=null;plan.value=null;add({from:'ai',text:'Đã hủy, chưa lưu thay đổi nào.'})}
@@ -172,12 +309,12 @@ function mic(){const SR=(window as any).SpeechRecognition||(window as any).webki
 <main ref="chat" class="chat"><div class="thread" :class="{fresh}">
   <div v-for="(m,i) in messages" :key="i" class="msg" :class="[m.from,{last:lastOfGroup(i)}]">
     <img v-if="m.from==='ai'" class="avatar" :class="{hide:!lastOfGroup(i)}" src="/ai-avatar.svg" alt="">
-    <div class="col"><div class="bubble" :class="{share:m.share}">{{i===0&&readOnly?'Chào bạn 👋 Hãy hỏi về lịch của ngành (ai đọc sách, ai bán kem…), hoặc nhờ tôi soạn tin nhắn gửi nhóm.':m.text}}<button v-if="m.share" class="copy" @click="copy(i,m.text)">{{copied===i?'✓ Đã sao chép':'📋 Sao chép'}}</button><RouterLink v-if="m.link" class="go" :to="m.link.to">{{m.link.label}} ›</RouterLink><button v-if="m.retry&&i===messages.length-1" class="retry" :disabled="busy" @click="retry(i)">🔄 Thử lại</button><div v-if="m.choices&&i===messages.length-1&&flow" class="choices"><button v-for="c in m.choices" :key="c" :disabled="busy" @click="send(c)">{{c}}</button></div></div><small v-if="lastOfGroup(i)&&m.at" class="time">{{time(m.at)}}</small></div>
+    <div class="col"><div class="bubble" :class="{share:m.share}">{{i===0&&readOnly?'Chào bạn 👋 Hãy hỏi về lịch của ngành (ai đọc sách, ai bán kem…), hoặc nhờ tôi soạn tin nhắn gửi nhóm.':m.text}}<button v-if="m.share" class="copy" @click="copy(i,m.text)">{{copied===i?'✓ Đã sao chép':'📋 Sao chép'}}</button><RouterLink v-if="m.link" class="go" :to="m.link.to">{{m.link.label}} ›</RouterLink><button v-if="m.retry&&i===messages.length-1" class="retry" :disabled="busy" @click="retry(i)">🔄 Thử lại</button><div v-if="m.choices&&i===messages.length-1&&flow" class="choices"><button v-for="c in m.choices" :key="c" :disabled="busy" :class="{on:isPicked(c),done:c==='✔️ Xong'}" :aria-pressed="multi&&c!=='✔️ Xong'?isPicked(c):undefined" @click="choose(c)">{{isPicked(c)?'☑️ ':''}}{{c}}</button></div><button v-if="m.undo" class="undo" :disabled="busy" @click="undo(i)">↩️ Hoàn tác</button></div><small v-if="lastOfGroup(i)&&m.at" class="time">{{time(m.at)}}</small></div>
   </div>
   <div v-if="fresh" class="starters"><button v-for="s in suggestions" :key="s.label" @click="pick(s)">{{s.label}}</button></div>
   <div v-if="busy" class="msg ai last"><img class="avatar" src="/ai-avatar.svg" alt=""><div class="col"><div class="bubble typing"><i></i><i></i><i></i></div></div></div>
 </div></main>
-<footer><div v-if="!fresh" class="suggestions"><button v-for="s in suggestions" :key="s.label" :disabled="busy" @click="pick(s)">{{s.label}}</button></div><div class="composer"><button class="mic" :class="{on:listening}" @click="mic">🎤</button><textarea ref="input" v-model="text" rows="1" :placeholder="flow?.step==='title'?'Nhập tên công tác…':flow?.step==='absent'||flow?.step==='marks'?'Người vắng, vd: An, Bình trễ':flow?.step==='pick'?'Bấm chọn buổi ở trên…':'Nhập tin nhắn…'" @keydown.enter.exact.prevent="send()"></textarea><button class="send" :disabled="busy||!text.trim()" @click="send()">➤</button></div></footer>
+<footer><div v-if="!fresh" class="suggestions"><button v-for="s in suggestions" :key="s.label" :disabled="busy" @click="pick(s)">{{s.label}}</button></div><div class="composer"><button class="mic" :class="{on:listening}" @click="mic">🎤</button><textarea ref="input" v-model="text" rows="1" :placeholder="flow?PLACEHOLDER[flow.step]:'Nhập tin nhắn…'" @keydown.enter.exact.prevent="submit()"></textarea><button class="send" :disabled="busy||!text.trim()" @click="submit()">➤</button></div></footer>
 <ConfirmActionSheet v-if="pending" :action="pending" @cancel="cancel" @confirm="confirm"/></div></template>
 <style scoped>
 .ai-page{flex:1;min-height:0;width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;background:#f1f5f9}
@@ -201,6 +338,8 @@ function mic(){const SR=(window as any).SpeechRecognition||(window as any).webki
 .time{font-size:.66rem;color:#94a3b8;margin:3px 6px 0}
 .retry{display:block;margin-top:8px;border:0;background:#1d4ed8;color:#fff;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.8rem}.retry:disabled{opacity:.5}
 .choices{display:grid;gap:6px;margin-top:9px}.choices button{border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:12px;padding:9px 11px;font-weight:800;font-size:.86rem;text-align:left}.choices button:disabled{opacity:.5}
+.choices button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}.choices button.done{background:#16a34a;border-color:#16a34a;color:#fff;text-align:center}
+.undo{display:block;margin-top:9px;border:1px solid #fed7aa;background:#fff7ed;color:#9a3412;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.82rem}.undo:disabled{opacity:.5}
 .copy{display:block;margin-top:9px;border:0;background:#16a34a;color:#fff;border-radius:10px;padding:7px 11px;font-weight:800;font-size:.8rem}
 .go{display:inline-block;margin-top:9px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:10px;padding:8px 12px;font-weight:800;font-size:.82rem;text-decoration:none}
 .typing{display:flex;gap:4px;padding:13px 14px}.typing i{width:7px;height:7px;border-radius:50%;background:#94a3b8;animation:blink 1.2s infinite}.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}

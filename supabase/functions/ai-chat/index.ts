@@ -68,7 +68,11 @@ Deno.serve(async(req)=>{
       for(const b of (branchesR.data??[]) as any[]){const r=own.filter(m=>m.branch_id===b.id);if(r.length)marked[b.id]=`${r.filter(m=>m.status==='PRESENT'||m.status==='LATE').length}/${r.length}`}
       return{id:e.id,kind:e.kind,title:e.title,date:e.event_date,start_time:e.start_time?.slice(0,5)??null,notes:e.notes??null,branch_ids:e.branch_ids??null,has_documents:!!e.meeting_id,marked,not_present:own.filter(m=>m.status!=='PRESENT').map(m=>({member_id:m.member_id,status:m.status}))}
     })
-    const context={profile:profileR.data,org_events:orgEvents,branches:branchesR.data??[],task_types:tasksR.data??[],members:membersR.data??[],classes:classesR.data??[],schedules:schedulesR.data??[],reading_rotation:rotationR.data,branch_default_times:timesR.data??[],assignment_history_60d:[...counts.values()],week_start:weekStart,today:new Date(Date.now()+7*3600000).toISOString().slice(0,10),timezone:'Asia/Ho_Chi_Minh'}
+    // What the question does not need stays out of the prompt (older apps send no topics: everything is sent)
+    const skip=(t:string)=>body.topics&&typeof body.topics==='object'&&body.topics[t]===false
+    if(skip('attendance'))for(const e of orgEvents as any[])delete e.not_present
+    const omitted=['attendance','meetings','breakfast','assign'].filter(skip)
+    const context={omitted,profile:profileR.data,org_events:orgEvents,branches:branchesR.data??[],task_types:tasksR.data??[],members:membersR.data??[],classes:classesR.data??[],schedules:schedulesR.data??[],reading_rotation:rotationR.data,branch_default_times:timesR.data??[],assignment_history_60d:skip('assign')?[]:[...counts.values()],week_start:weekStart,today:new Date(Date.now()+7*3600000).toISOString().slice(0,10),timezone:'Asia/Ho_Chi_Minh'}
     // Attendance/diligence and meetings as the app computes them (same figures as its KPI screen); capped so an oversized body cannot blow up the prompt
     if(body.insights&&typeof body.insights==='object'&&JSON.stringify(body.insights).length<120_000)(context as any).insights=body.insights
     const instructions=`Bạn là trợ lý phân công TNTT. Chỉ dùng dữ liệu CONTEXT, không bịa. Hiểu tiếng Việt tự nhiên.\n
@@ -86,6 +90,7 @@ UPDATE_SCHEDULE: giống CREATE nhưng thêm schedule_id và phải gửi trạn
 DELETE_SCHEDULE: {"op":"DELETE_SCHEDULE","schedule_id":"uuid"}\n
 UPDATE_READING_ROTATION chỉ SUPER_ADMIN: {"op":"UPDATE_READING_ROTATION","start_date":"YYYY-MM-DD","start_branch_id":"uuid"}.\n
 Khi user hỏi lịch hay "có gì" của một ngày/tuần, hoặc nhờ soạn tin lịch: gộp CẢ schedules LẪN org_events của những ngày đó (công tác và họp, dùng start_time, ghi ngành theo branch_ids hoặc "cả Đoàn"); schedules trống mà có org_events thì không được nói là không có lịch. Ngày đọc sách (T2, T3, T5, CN) chưa có lịch READING thì nêu ngành đọc của tuần theo reading_rotation. Khi thay đổi nhiều mục, gom vào một action để user xác nhận một lần.\n
+DỮ LIỆU LƯỢC BỚT: CONTEXT.omitted là các phần không gửi kèm vì câu hỏi có vẻ không cần (attendance = điểm danh/siêng năng, meetings = nội dung họp, breakfast = ăn sáng, assign = số lần được giao việc). Nếu thật sự cần một phần trong đó thì trả clarify nhờ user hỏi lại có nhắc tên phần đó; không được nói là không có dữ liệu.\n
 HỘI THOẠI: các lượt trước là lịch sử; dùng để hiểu câu nối tiếp (vd "đổi sang T4", "thêm Đức nữa", "xóa cái đó") và tham chiếu đúng lịch vừa nói tới trong schedules.\n
 GIỜ: lịch có start_time rỗng thì giờ thực tế lấy từ branch_default_times (khớp task_type_id + branch_id). Khi trả lời luôn dùng giờ thực tế, dạng 24h HH:MM. Khi tạo lịch mà user không nói giờ thì để start_time rỗng.\n
 SOẠN TIN: khi user muốn soạn/tạo tin nhắn hoặc thông báo để gửi nhóm, trả kind=share. Văn bản thuần (không markdown, không **), gọn, có emoji; nhóm theo ngày dạng "Thứ 2 (28/09)"; mỗi dòng: giờ – công việc – người (không có người thì ghi "cả ngành"). BRANCH_ADMIN mặc định chỉ lấy lịch ngành mình trừ khi user nói khác. Không bịa lịch; không có lịch thì trả answer nói rõ.\n
@@ -99,7 +104,7 @@ HỌP THÁNG: CONTEXT.insights.meetings là các buổi họp gần nhất (ghi 
 
 CÔNG TÁC & ĐIỂM DANH HỌP: CONTEXT.org_events gồm công tác (kind=WORK) và họp (kind=MEETING). WORK có branch_ids thì chỉ các ngành đó phải tham gia; branch_ids=null nghĩa là cả Đoàn. Người ngành khác đến phụ chỉ được ghi riêng người đó PRESENT/LATE, tuyệt đối không điểm danh cả ngành của họ. Mỗi buổi điểm danh TỪNG NGƯỜI: marked = "có mặt/đã điểm danh" theo branch_id, not_present = người trễ/có phép/vắng. marked rỗng = buổi chưa ai điểm danh: khi hỏi "buổi nào chưa điểm danh", nêu insights.unmarked_sessions và (với SUPER_ADMIN) các org_events trong 30 ngày qua có marked rỗng mà đã bắt đầu. Nghỉ (vắng hoặc có phép) từ 3 buổi công tác trong một tháng là bị cảnh báo.
 Hai operation cho việc này:
-CREATE_WORK_EVENTS chỉ SUPER_ADMIN: {"op":"CREATE_WORK_EVENTS","title":"...","dates":["YYYY-MM-DD"],"notes":"hoặc rỗng"}: tạo một buổi công tác cho MỖI ngày trong dates. Tự tính dates từ câu user (vd "mỗi Chủ nhật từ nay đến hết tháng 2", "cả tuần sau", "T7 và CN tuần này"), theo today và timezone; tối đa 60 ngày; bỏ ngày đã có buổi công tác cùng tên trong org_events. Thiếu tên hoặc không rõ ngày thì clarify. Không tạo buổi họp bằng AI (họp tạo ở trang Họp tháng).
+CREATE_WORK_EVENTS chỉ SUPER_ADMIN: {"op":"CREATE_WORK_EVENTS","title":"...","dates":["YYYY-MM-DD"],"start_time":"HH:MM hoặc rỗng","branch_ids":["uuid"],"notes":"hoặc rỗng"}: tạo một buổi công tác cho MỖI ngày trong dates. branch_ids: đúng các ngành user nêu; user không nêu ngành nào hoặc nói cả Đoàn thì để []. start_time: giờ user nêu ("7h tối" = 19:00), không nêu thì rỗng; không đưa giờ hay tên ngành vào title. Tự tính dates từ câu user (vd "mỗi Chủ nhật từ nay đến hết tháng 2", "cả tuần sau", "T7 và CN tuần này"), theo today và timezone; tối đa 60 ngày; bỏ ngày đã có buổi công tác cùng tên trong org_events. Thiếu tên hoặc không rõ ngày thì clarify. Không tạo buổi họp bằng AI (họp tạo ở trang Họp tháng).
 MARK_EVENT_ATTENDANCE: {"op":"MARK_EVENT_ATTENDANCE","event_id":"uuid","all_present_branch_ids":["uuid"],"marks":[{"member_id":"uuid","status":"PRESENT|LATE|EXCUSED|ABSENT"}]}: all_present_branch_ids chỉ được chứa ngành thuộc phạm vi buổi (WORK.branch_ids hoặc mọi ngành nếu null); sau đó marks ghi đè từng người. Người ngoài phạm vi chỉ được thêm riêng với PRESENT/LATE như người hỗ trợ, không bao giờ ABSENT/EXCUSED và không đưa ngành của họ vào all_present_branch_ids. BRANCH_ADMIN chỉ điểm danh ngành mình. Xác định buổi theo tên/ngày; nhiều buổi khớp hoặc tên người trùng thì clarify, không đoán.
 Với 2 operation này, hệ thống tự liệt kê chi tiết trong bản xem trước; preview_lines của bạn có thể để rỗng.
 
@@ -109,7 +114,7 @@ BẢN ĐỒ APP (khi user hỏi "ở đâu", "làm sao", "cách…", trả answe
 Thanh dưới: 🏠 Trang chủ · 📅 Lịch · 📋 Điểm danh (thư ký: 🙋 Check-in) · ✨ AI · 🔔 Nhắc việc · 👤 Cá nhân.
 - 📅 Lịch: lịch phân công tuần của các ngành và công tác (nhãn Cả Đoàn hoặc tên ngành phụ trách); ＋ Tạo lịch, 📋 Sao chép lịch tuần trước, 🖼️ Xuất ảnh.
 - 📋 Điểm danh có hai tab Công tác và Họp. Công tác có thể cho Cả Đoàn hoặc một hay nhiều ngành. Ban điều hành có thể thêm người hỗ trợ ngoài ngành. Điểm danh lịch hôm nay và duyệt check-in qua Trang chủ hoặc Nhắc việc.
-- ✨ AI: nút ✅ Điểm danh nhanh (chọn buổi → nhập người vắng hoặc bấm Đủ) và 🛠️ Tạo công tác (Ban điều hành: nhập tên → người vắng).
+- ✨ AI: nút ✅ Điểm danh nhanh (chọn buổi → nhập người vắng hoặc bấm Đủ) và 🛠️ Tạo công tác (Ban điều hành: tên → ngày giờ → ngành), ⚠️ Ai vắng nhiều, 👤 Xem một người, 🙋 Xếp người; lưu xong có ↩️ Hoàn tác trong 15 phút.
 - 🔔 Nhắc việc: bật thông báo điện thoại, Cần điểm danh, Lịch sắp tới.
 - 👤 Cá nhân: 💡 Gợi ý & hướng dẫn, 📲 Cài app, 🔳 Mã QR; Sinh hoạt: 📁 Họp tháng & tài liệu (tạo buổi họp, đính kèm file, ✨ tóm tắt AI, 🔔 báo trưởng ngành, 📋 điểm danh buổi họp), 🍜 Ăn sáng Chủ nhật; Ngành: 👥 Thành viên (theo năm học: ‹ › xem năm cũ; Ban điều hành có 📥 Tải danh sách Excel để xếp lớp cả năm; nút Nghỉ giữ nguyên dữ liệu cũ), 📊 Thống kê & báo cáo (tab 🏆 Siêng năng, 📊 Phân công, 📥 Xuất Excel: phân công & siêng năng cả năm, công tác, họp, theo năm/năm học/tháng/tự chọn); ⚙️ Cài đặt chỉ Ban điều hành: 🧰 Công việc & giờ mặc định, 📖 Vòng đọc sách, ➕ Tạo tài khoản ngành; cuối trang có 📦 Phiên bản.
 Vệ sinh Nhà Giáo Lý là công tác của cả Đoàn (📋 Điểm danh → Công tác), không còn là lịch phân công theo ngành.`
@@ -173,8 +178,12 @@ Vệ sinh Nhà Giáo Lý là công tác của cả Đoàn (📋 Điểm danh →
         const dates=[...new Set((Array.isArray(op.dates)?op.dates:[]).map(String))].filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d))).sort() as string[]
         if(!title||!dates.length)return json({kind:'clarify',text:'Cho tôi biết tên buổi công tác và các ngày cần tạo nhé.'})
         if(dates.length>60)return json({kind:'clarify',text:'Mỗi lần tạo tối đa 60 buổi. Hãy chia nhỏ khoảng thời gian.'})
-        Object.assign(op,{title,dates,notes:String(op.notes??'').trim()})
-        eventLines.push(`🛠️ Tạo ${dates.length} buổi công tác "${title}":`,dates.map(dmw).join(', '))
+        const start_time=/^([01]\d|2[0-3]):[0-5]\d$/.test(String(op.start_time??''))?String(op.start_time):''
+        let branch_ids=[...new Set((Array.isArray(op.branch_ids)?op.branch_ids:[]).map(String))] as string[]
+        if(branch_ids.some(b=>!branchIds.has(b)))return json({kind:'clarify',text:'Tôi chưa rõ ngành nào tham gia. Bạn ghi rõ tên ngành, hoặc “cả Đoàn” nhé.'})
+        if(branch_ids.length===branchIds.size)branch_ids=[]
+        Object.assign(op,{title,dates,start_time,branch_ids,notes:String(op.notes??'').trim()})
+        eventLines.push(`🛠️ Tạo ${dates.length} buổi công tác "${title}":`,`${dates.map(dmw).join(', ')}${start_time?` · ${start_time}`:''}`,`Ngành: ${branch_ids.length?branch_ids.map(branchName).join(', '):'Cả Đoàn'}`)
         if(op.notes)eventLines.push(`Ghi chú: ${op.notes}`)
       }
       if(op.op==='MARK_EVENT_ATTENDANCE'){

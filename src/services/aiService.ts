@@ -1,14 +1,15 @@
 import { breakfastDigest, buildAiInsights } from '@/services/aiInsights'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
-import { savePendingAction, getPendingAction, saveSchedule } from '@/services/dataService'
-import type { AppData, PendingAction, Profile, Schedule, TaskCode } from '@/types'
+import { deleteSchedule, savePendingAction, getPendingAction, saveSchedule } from '@/services/dataService'
+import type { AppData, EventMark, PendingAction, Profile, Schedule, TaskCode } from '@/types'
 import { nextWeekdayInWeek, readingBranchForDate, startOfWeek, todayISO, weekLabel } from '@/utils/date'
 import { normalizeVi } from '@/utils/normalize'
 import { demoEventAction, quickMarkRows } from '@/services/aiDemoEvents'
 import { breakfastAnswer, demoAnswer, type AppLink } from '@/services/aiDemoAnswers'
-import { createEvents, listEvents, saveEventMarks } from '@/services/eventService'
+import { createEvents, deleteEvent, eventMarks, listEvents, saveEventMarks } from '@/services/eventService'
+import { revertMarks, topicsOf } from '@/services/aiSteps'
 
-type AiResult = { kind:'answer'; text:string; link?:AppLink } | { kind:'pending'; action:PendingAction } | { kind:'clarify'; text:string; retry?:boolean } | { kind:'share'; text:string }
+type AiResult = { kind:'answer'; text:string; link?:AppLink; message?:string } | { kind:'pending'; action:PendingAction } | { kind:'clarify'; text:string; retry?:boolean } | { kind:'share'; text:string }
 export type ChatTurn = { from:'user'|'ai'; text:string }
 
 type Draft = { taskCode:TaskCode; date:string; branchId:string; startTime?:string|null; assigneeIds:string[] }
@@ -78,8 +79,9 @@ export async function answerFromApp(message:string,data:AppData,profile:Profile)
 
 export async function sendAiMessage(message:string,data:AppData,profile:Profile,history:ChatTurn[]=[]):Promise<AiResult>{
   if(isSupabaseConfigured&&supabase){
-    const insights=await buildAiInsights(data,profile,todayISO()).catch(()=>null)
-    const{data:result,error}=await supabase.functions.invoke('ai-chat',{body:{message,history,week_start:startOfWeek(todayISO()),insights}})
+    const topics=topicsOf(message,history)
+    const insights=await buildAiInsights(data,profile,todayISO(),topics).catch(()=>null)
+    const{data:result,error}=await supabase.functions.invoke('ai-chat',{body:{message,history,week_start:startOfWeek(todayISO()),insights,topics}})
     if(error){
       // A refusal carries its reason in the response body; error.message only says "non-2xx status code"
       const response=(error as any).context as Response|undefined
@@ -99,13 +101,31 @@ export async function sendAiMessage(message:string,data:AppData,profile:Profile,
   const result=demoCommand(message,data,profile); if(result.kind==='pending')await savePendingAction(result.action); return result
 }
 
-export async function confirmAiAction(id:string,data:AppData):Promise<{message:string}>{
-  if(isSupabaseConfigured&&supabase){const{data:result,error}=await supabase.functions.invoke('ai-confirm-action',{body:{pending_action_id:id}});if(error)throw error;return result}
+/** What to put back for ↩️ Hoàn tác: the server keeps its own copy, the in-app steps bring theirs */
+export type Undo={t:'server';id:string}|{t:'local';events?:string[];schedules?:string[];marks?:{eventId:string;before:EventMark[];after:{memberId:string;status:string}[]}}
+export const UNDO_FOR_MS=15*60_000
+export async function undoAi(u:Undo):Promise<string>{
+  if(u.t==='server'){const{data,error}=await supabase!.rpc('undo_ai_action',{p_pending_id:u.id});if(error)throw error;return data?.message??'Đã hoàn tác.'}
+  if(u.marks){
+    const now=await eventMarks(u.marks.eventId)
+    const {restore,remove}=revertMarks(u.marks.before,u.marks.after,now)
+    // A công tác made just now goes away as a whole, unless someone else has marked it meanwhile
+    if(u.events?.includes(u.marks.eventId)&&remove.length<now.length)throw new Error('Buổi này đã có người điểm danh thêm. Hãy xóa ở trang Công tác nếu cần.')
+    await saveEventMarks(u.marks.eventId,restore,remove)
+  }
+  for(const id of u.events??[]){if(!u.marks&&(await eventMarks(id)).length)throw new Error('Buổi này đã được điểm danh. Hãy xóa ở trang Công tác nếu cần.');await deleteEvent(id)}
+  for(const id of u.schedules??[])await deleteSchedule(id)
+  return 'Đã hoàn tác, dữ liệu trở lại như trước khi lưu.'
+}
+
+export async function confirmAiAction(id:string,data:AppData):Promise<{message:string;undo?:Undo}>{
+  if(isSupabaseConfigured&&supabase){const{data:result,error}=await supabase.functions.invoke('ai-confirm-action',{body:{pending_action_id:id}});if(error)throw error;return{message:result.message,undo:result.undo?{t:'server',id}:undefined}}
   const action=await getPendingAction(id);if(!action||action.status!=='PENDING')throw new Error('Yêu cầu xác nhận không còn hiệu lực.')
   const p=action.payload as any
-  if(p.workEvents){await createEvents({kind:'WORK',title:p.workEvents.title,notes:null},p.workEvents.dates);return{message:`Đã tạo ${p.workEvents.dates.length} buổi công tác "${p.workEvents.title}".`}}
-  if(p.mark){const {marks}=await listEvents();const rows=quickMarkRows(p.mark,data.members,marks.filter(m=>m.eventId===p.mark.eventId));await saveEventMarks(p.mark.eventId,rows);return{message:`Đã lưu điểm danh ${rows.length} người.`}}
+  if(p.workEvents){const events=await createEvents({kind:'WORK',title:p.workEvents.title,startTime:p.workEvents.startTime??null,notes:null,branchIds:p.workEvents.branchIds??null},p.workEvents.dates);return{undo:{t:'local',events},message:`Đã tạo ${p.workEvents.dates.length} buổi công tác "${p.workEvents.title}".`}}
+  if(p.mark){const before=await eventMarks(p.mark.eventId);const rows=quickMarkRows(p.mark,data.members,before);await saveEventMarks(p.mark.eventId,rows);return{undo:{t:'local',marks:{eventId:p.mark.eventId,before,after:rows.map(r=>({memberId:r.memberId,status:r.status}))}},message:`Đã lưu điểm danh ${rows.length} người.`}}
   const drafts=(action.payload.drafts??[]) as Draft[]
-  for(const d of drafts){const task=taskMeta(d.taskCode,data);const assignees=d.assigneeIds.map(memberId=>({type:'MEMBER' as const,memberId,label:data.members.find(m=>m.id===memberId)?.fullName??'Không rõ'}));await saveSchedule({taskTypeId:task.id,taskCode:task.code,taskName:task.name,taskIcon:task.icon,branchId:d.branchId,date:d.date,startTime:d.startTime,status:assignees.length?'ASSIGNED':'UNASSIGNED',notes:null,assignees,reminderOffsets:[180]})}
-  return{message:`Đã lưu ${drafts.length} phân công.`}
+  const schedules:string[]=[]
+  for(const d of drafts){const task=taskMeta(d.taskCode,data);const assignees=d.assigneeIds.map(memberId=>({type:'MEMBER' as const,memberId,label:data.members.find(m=>m.id===memberId)?.fullName??'Không rõ'}));const saved=await saveSchedule({taskTypeId:task.id,taskCode:task.code,taskName:task.name,taskIcon:task.icon,branchId:d.branchId,date:d.date,startTime:d.startTime,status:assignees.length?'ASSIGNED':'UNASSIGNED',notes:null,assignees,reminderOffsets:[180]});schedules.push(saved.id)}
+  return{undo:{t:'local',schedules},message:`Đã lưu ${drafts.length} phân công.`}
 }

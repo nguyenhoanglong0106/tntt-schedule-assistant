@@ -8,7 +8,7 @@ const today = '2026-12-04'
 describe('AI demo: tạo công tác', () => {
   it('needs no branch: every Sunday to the end of this month', () => {
     expect(parseWorkRequest('Tạo công tác Vệ sinh Nhà Giáo Lý mỗi Chủ nhật từ nay đến hết tháng', today))
-      .toEqual({ title: 'Vệ sinh Nhà Giáo Lý', dates: ['2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27'] })
+      .toMatchObject({ title: 'Vệ sinh Nhà Giáo Lý', dates: ['2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27'] })
   })
   it('"hết tháng 2" means next February', () => {
     const r = parseWorkRequest('Tạo công tác Vệ sinh Nhà Giáo Lý mỗi Chủ nhật từ nay đến hết tháng 2', today) as { dates: string[] }
@@ -17,7 +17,7 @@ describe('AI demo: tạo công tác', () => {
     expect(r.dates).toHaveLength(13)
   })
   it('single days and a stretch of days', () => {
-    expect(parseWorkRequest('Tạo công tác Dọn hang đá ngày 20/12', today)).toEqual({ title: 'Dọn hang đá', dates: ['2026-12-20'] })
+    expect(parseWorkRequest('Tạo công tác Dọn hang đá ngày 20/12', today)).toMatchObject({ title: 'Dọn hang đá', dates: ['2026-12-20'] })
     expect((parseWorkRequest('Tạo công tác Trại đông từ 28/12 đến 30/12', today) as { dates: string[] }).dates).toEqual(['2026-12-28', '2026-12-29', '2026-12-30'])
   })
   it('asks when the day is missing, ignores other requests', () => {

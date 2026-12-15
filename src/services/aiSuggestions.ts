@@ -4,7 +4,7 @@ import type { Role } from '@/types'
  * The AI page's starter buttons. `steps` ones ask step by step in the app; the others are answered from the app's own
  * data (demoAnswer), so they work at once and do not depend on Gemini. Only typed questions go to the AI.
  */
-export type Suggestion = { label: string; q: string; steps?: 'mark' | 'create' }
+export type Suggestion = { label: string; q: string; steps?: 'mark' | 'create' | 'person' | 'assign' }
 
 export function suggestionsFor(role: Role | undefined): Suggestion[] {
   const isSuper = role === 'SUPER_ADMIN', readOnly = role === 'BRANCH_SECRETARY'
@@ -18,6 +18,9 @@ export function suggestionsFor(role: Role | undefined): Suggestion[] {
     { label: '🛠️ Tạo công tác', q: '', steps: 'create', hide: !isSuper },
     { label: '📋 Chưa điểm danh', q: isSuper ? 'Còn những buổi nào (lịch, công tác, họp) chưa điểm danh?' : 'Còn lịch nào của ngành mình chưa điểm danh?', hide: readOnly },
     { label: '🏆 Ai siêng nhất?', q: `Tháng này ai siêng năng nhất${mine}? Soạn tin khen ngắn để gửi nhóm` },
+    { label: '⚠️ Ai vắng nhiều?', q: `Tháng này ai vắng công tác nhiều${mine}?`, hide: readOnly },
+    { label: '👤 Xem một người', q: '', steps: 'person', hide: readOnly },
+    { label: '🙋 Xếp người', q: '', steps: 'assign', hide: readOnly },
     { label: '🍜 Ăn sáng CN?', q: 'Chủ nhật này ăn sáng món gì? Món nào đang dẫn, ngành nào chưa chọn món?' },
     { label: '📥 Xuất Excel', q: 'Xuất Excel báo cáo ở đâu?', hide: !isSuper },
     { label: '📁 Họp tháng', q: isSuper ? 'Làm sao tạo buổi họp tháng?' : 'Xem tài liệu họp tháng ở đâu?', hide: readOnly },

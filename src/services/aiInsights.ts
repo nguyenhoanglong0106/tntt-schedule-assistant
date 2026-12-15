@@ -4,6 +4,7 @@ import type { AppData, Profile } from '@/types'
 import { BREAKFAST_TIME, deadlineDay, isOpen, tallyBreakfast, upcomingBreakfast } from '@/utils/breakfast'
 import { computeScores, pendingAttendance, periodRange, POINTS, SUBSTITUTE_POINTS, WORK_HELPER_POINTS, type MemberScore } from '@/utils/kpi'
 import { computeMonthReport } from '@/utils/monthReport'
+import type { AiTopics } from '@/services/aiSteps'
 
 // The phone already computes attendance and diligence exactly as the KPI screen shows them (group tasks,
 // substitutes…), so the AI chat gets these figures from here instead of re-deriving them server-side.
@@ -30,7 +31,8 @@ export async function breakfastDigest(data: AppData, today: string) {
   }
 }
 
-export async function buildAiInsights(data: AppData, profile: Profile, today: string) {
+/** Only the parts the question is about: people's attendance and meeting notes do not go to Gemini with every message */
+export async function buildAiInsights(data: AppData, profile: Profile, today: string, topics: AiTopics = { attendance: true, meetings: true, breakfast: true, assign: true }) {
   const branchName = (id: string) => data.branches.find(b => b.id === id)?.name ?? ''
   const people = (scores: MemberScore[]) => scores.filter(s => s.assigned || s.substitutes).map(s => ({
     name: s.member.fullName, branch: branchName(s.member.branchId), points: s.points,
@@ -42,10 +44,12 @@ export async function buildAiInsights(data: AppData, profile: Profile, today: st
   // Meetings change rarely; don't hit the server on every chat message
   // Ballots change during the week, so breakfast is refreshed more often
   await Promise.all([
-    (!meetingsCache || Date.now() - meetingsCache.at > 5 * 60_000) && meetingDigest().catch(() => meetingsCache?.value ?? []).then(value => { meetingsCache = { at: Date.now(), value } }),
-    (!breakfastCache || Date.now() - breakfastCache.at > 60_000) && breakfastDigest(data, today).catch(() => breakfastCache?.value ?? null).then(value => { breakfastCache = { at: Date.now(), value } }),
+    topics.meetings && (!meetingsCache || Date.now() - meetingsCache.at > 5 * 60_000) && meetingDigest().catch(() => meetingsCache?.value ?? []).then(value => { meetingsCache = { at: Date.now(), value } }),
+    topics.breakfast && (!breakfastCache || Date.now() - breakfastCache.at > 60_000) && breakfastDigest(data, today).catch(() => breakfastCache?.value ?? null).then(value => { breakfastCache = { at: Date.now(), value } }),
   ])
   return {
+    omitted: Object.entries({ attendance: topics.attendance, meetings: topics.meetings, breakfast: topics.breakfast }).filter(([, sent]) => !sent).map(([name]) => name),
+    ...(topics.attendance ? {
     scoring: `Có mặt +${POINTS.PRESENT}, Trễ +${POINTS.LATE}, Có phép ${POINTS.EXCUSED}, Vắng ${POINTS.ABSENT}, Làm thay +${SUBSTITUTE_POINTS.PRESENT}, Hỗ trợ công tác ngành khác +${WORK_HELPER_POINTS.PRESENT}. rate_percent = (có mặt + trễ) / số buổi đã điểm danh. unmarked = buổi được phân công nhưng chưa điểm danh.`,
     attendance_this_month: { label: month.label, people: people(computeScores(data, { ...month, today })) },
     attendance_school_year: { label: year.label, people: people(computeScores(data, { ...year, today })) },
@@ -54,7 +58,8 @@ export async function buildAiInsights(data: AppData, profile: Profile, today: st
       branches: last.branches.map(b => ({ branch: b.branch.name, sessions: b.sessions, marked: b.marked, rate_percent: b.rate == null ? null : Math.round(b.rate * 100), top: b.top, often_absent: b.watch })),
     },
     unmarked_sessions: pendingAttendance(data, profile, today, 0).slice(0, 20).map(s => ({ date: s.date, task: s.taskName, branch: branchName(s.branchId) })),
-    meetings: meetingsCache?.value ?? [],
-    breakfast: breakfastCache?.value ?? null,
+    } : {}),
+    ...(topics.meetings ? { meetings: meetingsCache?.value ?? [] } : {}),
+    ...(topics.breakfast ? { breakfast: breakfastCache?.value ?? null } : {}),
   }
 }

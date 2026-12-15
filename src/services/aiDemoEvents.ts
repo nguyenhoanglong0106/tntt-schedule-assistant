@@ -1,7 +1,7 @@
 // Demo mode (no server AI): a small keyword reader for "tạo công tác …" and "điểm danh …".
 // The real AI (ai-chat on the server) understands free Vietnamese; this only has to cover the usual phrasings.
 import type { AttendanceStatus, Branch, EventMark, Member, OrgEvent, PendingAction, Profile } from '@/types'
-import { addDays } from '@/utils/date'
+import { addDays, startOfWeek } from '@/utils/date'
 import { datesBetween, MAX_EVENT_DAYS, weeklyDates } from '@/utils/eventReport'
 import { STATUS_META } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
@@ -21,16 +21,31 @@ function dayMonth(d: number, m: number, today: string, y?: number): string {
   return y || iso >= today ? iso : `${year + 1}-${pad(m)}-${pad(d)}`
 }
 
+/** "19:30", "7h tối", "7 giờ rưỡi sáng" → HH:MM (input already without accents) */
+export function parseTime(n: string): string | null {
+  const m = n.match(/(?:^|[^\d/])(\d{1,2})\s*(?:h|:|gio|g(?=\d|\s|$))\s*(\d{2}|ruoi)?(?!\d)/)
+  if (!m) return null
+  let h = +m[1]; const min = m[2] === 'ruoi' ? 30 : +(m[2] ?? 0)
+  if (h < 12 && (/(toi|chieu)/.test(n) || (/trua/.test(n) && h < 11))) h += 12
+  return h > 23 || min > 59 ? null : `${pad(h)}:${pad(min)}`
+}
+
 /** "Tạo công tác Vệ sinh Nhà Giáo Lý mỗi Chủ nhật từ nay đến hết tháng 2" → title and dates; null when it isn't such a request */
-export function parseWorkRequest(message: string, today: string): { title: string; dates: string[] } | { error: string } | null {
+export function parseWorkRequest(message: string, today: string): { title: string; dates: string[]; time: string | null } | { error: string } | null {
   const n = normalizeVi(message)
   if (n.includes('diem danh') || !/(cong tac|ve sinh)/.test(n) || !/(^|\s)(tao|them|len lich|xep)(\s|$)/.test(n)) return null
 
   let title = message.trim().replace(/^\s*(tạo|thêm|lên lịch|xếp)\s+(buổi\s+)?(lịch\s+)?(công tác\s*)?/iu, '')
-  title = title.split(/\s+(?:mỗi|từ|vào|đến|cả|trong|hằng|hàng|ngày)\s+/iu)[0].replace(/[:,.]+$/, '').trim()
+  title = title.split(/\s+(?:mỗi|từ|vào|đến|cả|trong|(?:hằng|hàng)\s+(?:tuần|ngày|tháng)|ngày|lúc|hôm nay|(?:sáng|trưa|chiều|tối)\s+(?:mai|nay)|\d{1,2}(?:h|:|\s*giờ)|(?:cho\s+)?ngành|cho\s+(?:chiên|ấu|thiếu|nghĩa|hiệp))(?=\s|\d|$)/iu)[0].replace(/[:,.]+$/, '').trim()
   if (!title || normalizeVi(title) === 'cong tac') title = n.includes('ve sinh') ? 'Vệ sinh Nhà Giáo Lý' : ''
   if (!title) return { error: 'Cho tôi biết tên buổi công tác, ví dụ: “Tạo công tác Dọn dẹp hang đá ngày 20/12”.' }
 
+  const when = workDates(n, today)
+  return 'error' in when ? when : { title, dates: when.dates, time: parseTime(n) }
+}
+
+/** The days a request names (input already without accents) */
+export function workDates(n: string, today: string): { dates: string[] } | { error: string } {
   const from = (() => { const m = n.match(/tu (?:ngay\s*)?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/); return m ? dayMonth(+m[1], +m[2], today, m[3] ? +m[3] : undefined) : today })()
   const to = (() => {
     let m = n.match(/het thang\s*(\d{1,2})(?:\s*\/\s*(\d{4}))?/)
@@ -46,19 +61,23 @@ export function parseWorkRequest(message: string, today: string): { title: strin
 
   const weekdays = WEEKDAYS.filter(([re]) => re.test(n)).map(([, d]) => d)
   let dates: string[]
-  if (weekdays.length) dates = weeklyDates(from, to ?? addDays(from, 90), weekdays)
+  const single = [...n.matchAll(/(?:^|[^\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/g)].map(m => dayMonth(+m[1], +m[2], today, m[3] ? +m[3] : undefined))
+  // "Chủ nhật này" is one day; only "mỗi / hằng tuần …" or an end date repeats
+  const repeats = !!to || /(^|\s)(hang (tuan|ngay)|moi (tuan|ngay|cn|chu nhat|thu|t[2-7]|sang|trua|chieu|toi))/.test(n)
+  if (weekdays.length && repeats) dates = weeklyDates(from, to ?? addDays(from, 90), weekdays)
+  else if (weekdays.length && !single.length) dates = /tuan (sau|toi)/.test(n) ? weeklyDates(addDays(startOfWeek(today), 7), addDays(startOfWeek(today), 13), weekdays) : weeklyDates(today, addDays(today, 6), weekdays)
   else if (to && /(moi ngay|ca tuan|lien tuc|tu .* den)/.test(n)) dates = datesBetween(from, to)
   else {
     // One or more single days: "ngày 20/12", "20/12 và 27/12"
-    dates = [...n.matchAll(/(?:^|[^\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/g)].map(m => dayMonth(+m[1], +m[2], today, m[3] ? +m[3] : undefined))
-    if (/hom nay/.test(n)) dates.push(today)
-    if (/ngay mai/.test(n)) dates.push(addDays(today, 1))
+    dates = single
+    if (/(hom|sang|trua|chieu|toi) nay/.test(n)) dates.push(today)
+    if (/(ngay|sang|trua|chieu|toi) mai/.test(n)) dates.push(addDays(today, 1))
   }
   dates = [...new Set(dates)].sort()
   if (!dates.length) return { error: 'Tôi chưa rõ ngày nào. Ví dụ: “mỗi Chủ nhật đến hết tháng 2”, “ngày 20/12” hoặc “từ 21/12 đến 27/12”.' }
   if (dates.length > 60) return { error: 'Mỗi lần tạo tối đa 60 buổi. Hãy chọn khoảng thời gian ngắn hơn.' }
   if (!weekdays.length && dates.length > MAX_EVENT_DAYS) return { error: `Nhiều ngày liên tục tối đa ${MAX_EVENT_DAYS} ngày mỗi lần.` }
-  return { title, dates }
+  return { dates }
 }
 
 type Group = { status: AttendanceStatus; names: string[] }
@@ -86,25 +105,35 @@ export function findMembers(name: string, pool: Member[]): Member[] {
   return words.length ? words : pool.filter(m => normalizeVi(m.fullName).includes(q))
 }
 
+const hasWord = (name: string, pool: Member[]) => pool.some(m => ` ${normalizeVi(m.fullName)} `.includes(` ${normalizeVi(name)} `))
+
 /** Answer to "nhập người vắng" in the Tạo công tác steps: "An, Bình trễ, Chi có phép" (a bare name = vắng) */
-export function parseAbsentees(text: string, members: Member[]): { marks: { memberId: string; status: AttendanceStatus }[] } | { error: string } {
+/** `outsiders`: people of branches outside the event, who can only be added as helpers ("Long hỗ trợ") */
+export function parseAbsentees(text: string, members: Member[], outsiders: Member[] = []): { marks: { memberId: string; status: AttendanceStatus }[] } | { error: string } {
   const marks: { memberId: string; status: AttendanceStatus }[] = []
   const pool = members.filter(m => m.active)
   for (const part of normalizeVi(text).split(/[,;\n]+|\s+va\s+/)) {
     const status: AttendanceStatus = /(co phep|xin phep)/.test(part) ? 'EXCUSED' : /(tre|muon)/.test(part) ? 'LATE' : 'ABSENT'
-    const name = part.replace(/\b(vang co phep|vang khong phep|co phep|xin phep|vang|nghi|di tre|den tre|tre|den muon|muon)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    const helps = /(ho tro|den phu|phu giup)/.test(part)
+    const name = part.replace(/\b(ho tro|den phu|phu giup|vang co phep|vang khong phep|co phep|xin phep|vang|nghi|di tre|den tre|tre|den muon|muon)\b/g, ' ').replace(/\s+/g, ' ').trim()
     if (name.length < 2) continue
-    const hits = findMembers(name, pool)
+    // A whole word in the other group wins over a part of a word here: "An" is not "Hoàng"
+    const [mine, others] = helps && outsiders.length ? [outsiders, pool] : [pool, outsiders]
+    let hits = !hasWord(name, mine) && hasWord(name, others) ? [] : findMembers(name, mine)
+    if (helps && !hits.length && findMembers(name, pool).length) return { error: `“${name}” thuộc ngành của buổi này nên đã tính có mặt, không cần ghi hỗ trợ.` }
+    const away = hits.length || helps ? [] : findMembers(name, outsiders)
+    if (away.length) return { error: `${away.length === 1 ? away[0].fullName : `“${name}”`} không thuộc ngành của buổi này nên không tính vắng. Nếu người đó đến phụ, thêm chữ “hỗ trợ” sau tên.` }
+    hits = [...new Set(hits)]
     if (!hits.length) return { error: `Tôi chưa tìm thấy “${name}”. Hãy nhập lại danh sách (cách nhau bằng dấu phẩy).` }
     if (hits.length > 1) return { error: `Có nhiều người khớp “${name}”: ${hits.map(h => h.fullName).join(', ')}. Hãy nhập lại cho rõ hơn.` }
-    if (!marks.some(x => x.memberId === hits[0].id)) marks.push({ memberId: hits[0].id, status })
+    if (!marks.some(x => x.memberId === hits[0].id)) marks.push({ memberId: hits[0].id, status: helps ? (status === 'LATE' ? 'LATE' : 'PRESENT') : status })
   }
   if (!marks.length) return { error: 'Tôi chưa đọc được tên nào. Nhập tên người vắng cách nhau bằng dấu phẩy, gõ “đủ” nếu mọi người có mặt, hoặc “không” để chỉ tạo công tác.' }
   return { marks }
 }
 
 /** Preview lines for "everyone of these branches present, then these people" */
-export function markPreview(allBranchIds: string[], marks: { memberId: string; status: AttendanceStatus }[], branches: Branch[], members: Member[]): string[] {
+export function markPreview(allBranchIds: string[], marks: { memberId: string; status: AttendanceStatus }[], branches: Branch[], members: Member[], helperIds: string[] = []): string[] {
   const bName = (id: string) => branches.find(b => b.id === id)?.name ?? '?'
   const mOf = (id: string) => members.find(m => m.id === id)!
   const lines: string[] = []
@@ -113,9 +142,11 @@ export function markPreview(allBranchIds: string[], marks: { memberId: string; s
     lines.push(`Ngành ${bName(b)}: ${size - marks.filter(x => mOf(x.memberId).branchId === b && x.status !== 'PRESENT').length}/${size} có mặt`)
   }
   for (const st of ['ABSENT', 'EXCUSED', 'LATE', 'PRESENT'] as AttendanceStatus[]) {
-    const who = marks.filter(x => x.status === st).map(x => `${mOf(x.memberId).fullName} (${bName(mOf(x.memberId).branchId)})`)
+    const who = marks.filter(x => x.status === st && !helperIds.includes(x.memberId)).map(x => `${mOf(x.memberId).fullName} (${bName(mOf(x.memberId).branchId)})`)
     if (who.length) lines.push(`${STATUS_META[st].icon} ${STATUS_META[st].label}: ${who.join(', ')}`)
   }
+  const helpers = marks.filter(x => helperIds.includes(x.memberId)).map(x => `${mOf(x.memberId).fullName} (${bName(mOf(x.memberId).branchId)}${x.status === 'LATE' ? ', trễ' : ''})`)
+  if (helpers.length) lines.push(`🤝 Hỗ trợ: ${helpers.join(', ')}`)
   return lines
 }
 
@@ -133,7 +164,10 @@ export function demoEventAction(message: string, ctx: { today: string; profile: 
     if (profile.role !== 'SUPER_ADMIN') return { kind: 'answer', text: 'Chỉ Ban điều hành tạo được buổi công tác.' }
     const fresh = work.dates.filter(d => !events.some(e => e.kind === 'WORK' && e.date === d && normalizeVi(e.title) === normalizeVi(work.title)))
     if (!fresh.length) return { kind: 'answer', text: `Các ngày này đã có buổi "${work.title}" rồi.` }
-    return { kind: 'pending', action: { id: crypto.randomUUID(), intent: 'CREATE_WORK_EVENTS', payload: { workEvents: { title: work.title, dates: fresh } }, previewTitle: '🛠️ Tạo buổi công tác', previewLines: [`🛠️ Tạo ${fresh.length} buổi công tác "${work.title}":`, fresh.map(dmw).join(', ')], status: 'PENDING' } }
+    const said = n.split(/\b(?:cho|nganh)\b/).slice(1).join(' ')
+    const branchIds = branches.filter(b => new RegExp(`\\b${normalizeVi(b.name).split(' ')[0]}\\b`).test(said)).map(b => b.id)
+    const scope = branchIds.length && branchIds.length < branches.length ? branchIds : null
+    return { kind: 'pending', action: { id: crypto.randomUUID(), intent: 'CREATE_WORK_EVENTS', payload: { workEvents: { title: work.title, dates: fresh, startTime: work.time, branchIds: scope } }, previewTitle: '🛠️ Tạo buổi công tác', previewLines: [`🛠️ Tạo ${fresh.length} buổi công tác "${work.title}":`, `${fresh.map(dmw).join(', ')}${work.time ? ` · ${work.time}` : ''}`, `Ngành: ${scope ? scope.map(id => branches.find(b => b.id === id)!.name).join(', ') : 'Cả Đoàn'}`], status: 'PENDING' } }
   }
 
   // A question ("còn buổi nào chưa điểm danh?") is answered elsewhere; only an instruction to mark is handled here

@@ -3,6 +3,7 @@
 import type { AppData, EventMark, OrgEvent, Profile, Schedule } from '@/types'
 import { addDays, datesOfWeek, readingBranchForDate, startOfWeek } from '@/utils/date'
 import { eventsToMark } from '@/utils/eventTodo'
+import { ABSENCE_LIMIT, absenceWarnings } from '@/utils/eventReport'
 import { computeScores, isRetiredTask, pendingAttendance, timeOf } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
 import { eventIncludesBranch, eventScopeLabel, isScoped } from '@/utils/eventScope'
@@ -30,7 +31,8 @@ const HELP: { match: RegExp; text: string; link?: AppLink }[] = [
 
 /** now: so this evening's công tác is not yet "chưa điểm danh" this morning */
 type Ctx = { data: AppData; profile: Profile; today: string; events: OrgEvent[]; marks: EventMark[]; now?: number }
-type Answer = { kind: 'answer' | 'share'; text: string; link?: AppLink }
+/** message: a text to copy and send, shown as its own bubble under the answer */
+type Answer = { kind: 'answer' | 'share'; text: string; link?: AppLink; message?: string }
 
 /** One line per schedule / công tác of a day in order of time: "06:00 – 🍦 Bán kem – Ấu: An, Bình" */
 function dayLines(d: string, ctx: Ctx, ownOnly: boolean, toShare = false): string[] {
@@ -66,6 +68,17 @@ export function demoAnswer(message: string, ctx: Ctx): Answer | null {
     if (!blocks.length) return { kind: 'answer', text: `${days.length === 1 ? dayHead(days[0]) : /tuan sau/.test(n) ? 'Tuần sau' : 'Tuần này'} chưa có lịch nào${ownOnly ? ' của ngành bạn' : ''}.`, link: { label: '📅 Mở Lịch', to: '/calendar' } }
     const body = blocks.map(b => `${dayHead(b.d)}\n${b.lines.map(l => `• ${l}`).join('\n')}`).join('\n\n')
     return /soan tin/.test(n) ? { kind: 'share', text: `📅 Lịch ${days.length === 1 ? dayHead(days[0]) : /tuan sau/.test(n) ? 'tuần sau' : 'tuần này'} – ${ownOnly ? `Ngành ${data.branches.find(b => b.id === profile.branchId)?.name ?? ''}` : 'Đoàn TNTT Đaminh Saviô'}\n\n${body}\n\n🙏 Mọi người nhớ đến đúng giờ nhé!` } : { kind: 'answer', text: body }
+  }
+
+  if (/(vang|nghi).*nhieu/.test(n)) {
+    const month = today.slice(0, 7), label = `tháng ${Number(today.slice(5, 7))}`
+    const mine = profile.role === 'SUPER_ADMIN' ? null : profile.branchId
+    const rows = absenceWarnings(events, marks, ABSENCE_LIMIT - 1).filter(w => w.month === month && (!mine || w.branchId === mine))
+    const line = (w: typeof rows[number]) => `• ${w.name} (${data.branches.find(b => b.id === w.branchId)?.name ?? ''}): nghỉ ${w.absent + w.excused} buổi${w.excused ? `, ${w.excused} có phép` : ''} – ${[...w.dates].sort().map(d => `${d.slice(8, 10)}/${d.slice(5, 7)}`).join(', ')}`
+    const many = rows.filter(w => w.absent + w.excused >= ABSENCE_LIMIT), near = rows.filter(w => w.absent + w.excused < ABSENCE_LIMIT)
+    const parts = [many.length ? `⚠️ Nghỉ công tác từ ${ABSENCE_LIMIT} buổi trong ${label}:\n${many.map(line).join('\n')}` : `✅ Trong ${label} chưa ai nghỉ công tác từ ${ABSENCE_LIMIT} buổi.`]
+    if (near.length) parts.push(`Đã nghỉ ${ABSENCE_LIMIT - 1} buổi:\n${near.map(line).join('\n')}`)
+    return { kind: 'answer', text: parts.join('\n\n'), ...(many.length ? { message: 'Chào bạn 👋\nTháng này Đoàn thấy bạn vắng vài buổi công tác. Dạo này bạn có bận hay gặp khó khăn gì không? Nếu cần đổi buổi hoặc cần giúp gì thì cứ nhắn nhé.\nMong sớm gặp lại bạn! 🙏' } : {}) }
   }
 
   if (/chua diem danh/.test(n)) {

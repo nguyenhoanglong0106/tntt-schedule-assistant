@@ -108,6 +108,10 @@ describe('chỉ gửi Gemini phần liên quan', () => {
     expect(topicsOf('Chủ nhật này ăn sáng món gì')).toMatchObject({ breakfast: true })
     expect(topicsOf('Xếp người bán kem cho công bằng')).toMatchObject({ assign: true })
   })
+  it('"Nghĩa Sĩ" is not "nghỉ"', () => {
+    expect(topicsOf('Tối thứ 7 gói quà cho ngành Nghĩa Sĩ')).toEqual({ attendance: false, meetings: false, breakfast: false, assign: false })
+    expect(topicsOf('Ai xin nghỉ tuần này?')).toMatchObject({ attendance: true })
+  })
   it('a follow-up keeps the topic of the question before', () => {
     expect(topicsOf('còn ngành Ấu?', [{ from: 'user', text: 'Ai vắng nhiều?' }, { from: 'ai', text: '…' }])).toMatchObject({ attendance: true })
   })

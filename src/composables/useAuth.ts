@@ -11,7 +11,8 @@ export function useAuth(){
       // This phone stops getting the account's reminders (needs the session, so before signing out); the next account turns them on itself
       await import('@/utils/pushNotifications').then(m=>m.unregisterPushSubscription()).catch(()=>undefined)
       try{localStorage.removeItem('tntt-push-on')}catch{/* storage blocked */}
-      await supabase.auth.signOut()
+      // Only this phone: accounts are shared, and the default (global) signs out everyone else using the same one
+      await supabase.auth.signOut({scope:'local'})
     }
   }
   return {busy,error,signIn,signUp,signOut,demoMode:!isSupabaseConfigured}

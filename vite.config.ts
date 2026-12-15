@@ -7,7 +7,7 @@ import vue from '@vitejs/plugin-vue'
 // A fresh id per build: baked into the bundle and published as /version.json,
 // so an open app can tell a newer deploy exists without anyone bumping numbers by hand.
 const BUILD_ID = new Date().toISOString()
-// The app version people see (2026.0.0001), raised by one on every push to GitHub (scripts/bump-version.mjs)
+// The app version people see (2026.1215.0001), raised by one on every push to GitHub (scripts/bump-version.mjs)
 const APP_NUMBER: string = JSON.parse(readFileSync(new URL('./app-version.json', import.meta.url), 'utf8')).version
 // The deployed commit, shown with the build time in Cá nhân so anyone can tell which version they run.
 // Cloudflare sets it for Workers / Pages builds; locally it comes from git ('dev' without either).

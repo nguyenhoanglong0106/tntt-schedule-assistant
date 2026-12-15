@@ -31,6 +31,12 @@ export async function breakfastDigest(data: AppData, today: string) {
   }
 }
 
+/** Who missed the most this month, counted and sorted here: a light model skips people when it has to count by itself */
+export const absentees = (scores: MemberScore[], branchName: (id: string) => string) => scores
+  .filter(s => s.absent + s.excused > 0)
+  .sort((a, b) => (b.absent + b.excused) - (a.absent + a.excused) || b.absent - a.absent || a.member.fullName.localeCompare(b.member.fullName, 'vi'))
+  .map(s => ({ name: s.member.fullName, branch: branchName(s.member.branchId), missed: s.absent + s.excused, absent: s.absent, excused: s.excused }))
+
 /** Only the parts the question is about: people's attendance and meeting notes do not go to Gemini with every message */
 export async function buildAiInsights(data: AppData, profile: Profile, today: string, topics: AiTopics = { attendance: true, meetings: true, breakfast: true, assign: true }) {
   const branchName = (id: string) => data.branches.find(b => b.id === id)?.name ?? ''
@@ -51,6 +57,7 @@ export async function buildAiInsights(data: AppData, profile: Profile, today: st
     omitted: Object.entries({ attendance: topics.attendance, meetings: topics.meetings, breakfast: topics.breakfast }).filter(([, sent]) => !sent).map(([name]) => name),
     ...(topics.attendance ? {
     scoring: `Có mặt +${POINTS.PRESENT}, Trễ +${POINTS.LATE}, Có phép ${POINTS.EXCUSED}, Vắng ${POINTS.ABSENT}, Làm thay +${SUBSTITUTE_POINTS.PRESENT}, Hỗ trợ công tác ngành khác +${WORK_HELPER_POINTS.PRESENT}. rate_percent = (có mặt + trễ) / số buổi đã điểm danh. unmarked = buổi được phân công nhưng chưa điểm danh.`,
+    absentees_this_month: absentees(computeScores(data, { ...month, today }), branchName),
     attendance_this_month: { label: month.label, people: people(computeScores(data, { ...month, today })) },
     attendance_school_year: { label: year.label, people: people(computeScores(data, { ...year, today })) },
     last_month_report: {

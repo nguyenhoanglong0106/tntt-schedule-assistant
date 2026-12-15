@@ -90,7 +90,7 @@ export function parseQuickMarks(message: string): { scope: 'DOAN' | 'BRANCH' | n
   const FILLER = /\b(ca doan|ca nganh|nganh [a-z]+|co mat het|co mat du|co mat|du het|di du|du|het|vang co phep|vang khong phep|co phep|xin phep|vang|nghi|di tre|den tre|tre|den muon|muon)\b/g
   const groups: Group[] = []
   for (const seg of body.split(/[,;\n]+/)) {
-    const status: AttendanceStatus | null = /(co phep|xin phep)/.test(seg) ? 'EXCUSED' : /(tre|muon)/.test(seg) ? 'LATE' : /(vang|nghi)/.test(seg) ? 'ABSENT' : /co mat/.test(seg) ? 'PRESENT' : null
+    const status: AttendanceStatus | null = /(co phep|xin phep)/.test(seg) ? 'EXCUSED' : /\b(tre|muon)\b/.test(seg) ? 'LATE' : /\b(vang|nghi)\b/.test(seg) ? 'ABSENT' : /co mat/.test(seg) ? 'PRESENT' : null
     if (!status) continue
     const names = seg.replace(FILLER, ' ').split(/\s+va\s+|&/).map(s => s.replace(/\s+/g, ' ').trim()).filter(s => s.length >= 2)
     if (names.length) groups.push({ status, names })
@@ -113,7 +113,7 @@ export function parseAbsentees(text: string, members: Member[], outsiders: Membe
   const marks: { memberId: string; status: AttendanceStatus }[] = []
   const pool = members.filter(m => m.active)
   for (const part of normalizeVi(text).split(/[,;\n]+|\s+va\s+/)) {
-    const status: AttendanceStatus = /(co phep|xin phep)/.test(part) ? 'EXCUSED' : /(tre|muon)/.test(part) ? 'LATE' : 'ABSENT'
+    const status: AttendanceStatus = /(co phep|xin phep)/.test(part) ? 'EXCUSED' : /\b(tre|muon)\b/.test(part) ? 'LATE' : 'ABSENT'
     const helps = /(ho tro|den phu|phu giup)/.test(part)
     const name = part.replace(/\b(ho tro|den phu|phu giup|vang co phep|vang khong phep|co phep|xin phep|vang|nghi|di tre|den tre|tre|den muon|muon)\b/g, ' ').replace(/\s+/g, ' ').trim()
     if (name.length < 2) continue

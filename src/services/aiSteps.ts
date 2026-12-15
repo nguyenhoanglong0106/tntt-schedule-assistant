@@ -98,9 +98,9 @@ export type AiTopics = { attendance: boolean; meetings: boolean; breakfast: bool
 export function topicsOf(message: string, history: { from: string; text: string }[] = []): AiTopics {
   const n = normalizeVi([...history.filter(h => h.from === 'user').slice(-3).map(h => h.text), message].join(' '))
   return {
-    attendance: /(diem danh|vang|nghi|tre\b|phep|co mat|di du|chuyen can|sieng|diem|bao cao|thong ke|tong ket|xep hang|khen|nhac nho|hoi tham|tham gia|tham du|cham chi|bao nhieu buoi|may buoi|ho tro)/.test(n),
-    meetings: /(hop|tai lieu|bien ban|tom tat|can lam|han chot|noi dung)/.test(n),
-    breakfast: /(an sang|mon|suat|\ban\s+(gi|pho|bun|banh|xoi)|thuc don)/.test(n),
+    attendance: /(diem danh|vang\b|\bnghi\b|\btre\b|phep|co mat|di du|chuyen can|sieng|diem|bao cao|thong ke|tong ket|xep hang|khen|nhac nho|hoi tham|tham gia|tham du|cham chi|bao nhieu buoi|may buoi|ho tro)/.test(n),
+    meetings: /(\bhop\b|tai lieu|bien ban|tom tat|can lam|han chot|noi dung)/.test(n),
+    breakfast: /(an sang|\bmon\b|suat|\ban\s+(gi|pho|bun|banh|xoi)|thuc don)/.test(n),
     assign: /(xep|goi y|phan cong|ai nen|cong bang|chon|giao|it nhat|\blan\b|thay|luan phien|chia)/.test(n),
   }
 }

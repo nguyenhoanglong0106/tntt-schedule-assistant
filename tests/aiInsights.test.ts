@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('../src/services/meetingService', () => ({
   meetingDigest: async () => [{ title: 'Họp tháng 9/2026', date: '2026-09-27', notes: null, summary: { points: ['Chuẩn bị trại'], actions: [{ task: 'Gửi danh sách', owner: 'Ngành Thiếu', due: '05/10' }] }, files: ['bien-ban.jpg'] }],
 }))
-const { buildAiInsights } = await import('../src/services/aiInsights')
+const { absentees, buildAiInsights } = await import('../src/services/aiInsights')
 
 const sched = (id: string, date: string, memberId: string) => ({ id, branchId: 'b1', date, startTime: '08:00', status: 'ASSIGNED', taskName: 'Đọc sách', assignees: [{ type: 'MEMBER', memberId, label: memberId }] })
 const data: any = {
@@ -35,5 +35,12 @@ describe('AI chat insights', async () => {
     const sameDay = await buildAiInsights(data, { role: 'SUPER_ADMIN', branchId: null } as any, '2026-10-06')
     expect(sameDay.unmarked_sessions).toEqual([{ date: '2026-10-06', task: 'Đọc sách', branch: 'Thiếu' }])
     expect(x.meetings![0].summary?.actions[0].owner).toBe('Ngành Thiếu')
+  })
+})
+
+describe('người vắng trong tháng, tính sẵn cho AI', () => {
+  it('everyone who missed one is listed, most first', () => {
+    const s = (fullName: string, absent: number, excused: number) => ({ member: { fullName, branchId: 'b' }, absent, excused }) as any
+    expect(absentees([s('Chi', 1, 0), s('An', 0, 0), s('Bình', 1, 1), s('Dũng', 0, 1)], () => 'Ấu').map(x => [x.name, x.missed])).toEqual([['Bình', 2], ['Chi', 1], ['Dũng', 1]])
   })
 })

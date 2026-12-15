@@ -3,8 +3,10 @@ import App from './App.vue'
 import router from './router'
 import { reloadForNewVersion } from './composables/useUpdateChecker'
 import { listenForInstallPrompt } from './composables/useInstallApp'
+import { watchStuckKeyboard } from './utils/keyboard'
 import './styles.css'
 listenForInstallPrompt()
+watchStuckKeyboard()
 // After a deploy the old build's lazy chunks are gone, so an app opened before it fails to load the
 // next page; load the new version instead (at the page the user was heading to)
 let heading = location.pathname + location.search

@@ -6,17 +6,18 @@ import { selfCheckIn, undoCheckIn } from '@/services/dataService'
 import { UNDO_MINUTES, undoMinutesLeft } from '@/services/myCheckins'
 import type { AppData, Member, Schedule } from '@/types'
 import { checkinStatus, expectedPeople, timeOf } from '@/utils/kpi'
+import { classNameOf, compareByClass, nameWithClass, sortByClass } from '@/utils/memberClass'
 import { normalizeVi } from '@/utils/normalize'
 // A member checks themself in through the shared thư ký login; the branch leader confirms or removes it later
 const props=defineProps<{schedule:Schedule;data:AppData}>()
 const emit=defineEmits<{close:[]}>()
 const {refresh}=useApp()
-const people=computed(()=>expectedPeople(props.schedule,props.data))
+const people=computed(()=>expectedPeople(props.schedule,props.data).map(({member})=>({member,name:member.fullName,className:classNameOf(props.data.classes,member.classId)})).sort(compareByClass))
 // Anyone else in the branch may have come in someone's place
-const others=computed(()=>props.data.members.filter(m=>m.active&&m.branchId===props.schedule.branchId&&!people.value.some(p=>p.member.id===m.id)).sort((a,b)=>a.fullName.localeCompare(b.fullName,'vi')))
+const others=computed(()=>sortByClass(props.data.members.filter(m=>m.active&&m.branchId===props.schedule.branchId&&!people.value.some(p=>p.member.id===m.id)),props.data.classes))
 const subsCheckedIn=computed(()=>others.value.filter(m=>checkinStatus(props.schedule,props.data,m.id)!=='none'))
 const q=ref('')
-const shown=computed(()=>{const n=normalizeVi(q.value.trim());return n?people.value.filter(p=>normalizeVi(p.member.fullName).includes(n)):people.value})
+const shown=computed(()=>{const n=normalizeVi(q.value.trim());return n?people.value.filter(p=>normalizeVi(`${p.name} ${p.className}`).includes(n)):people.value})
 const statusOf=(id:string)=>checkinStatus(props.schedule,props.data,id)
 // A check-in made on this phone can be taken back for a few minutes; tick so the button disappears on time
 const now=ref(Date.now());const timer=setInterval(()=>now.value=Date.now(),15_000);onUnmounted(()=>clearInterval(timer))
@@ -57,7 +58,7 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 <input v-if="people.length>8" v-model="q" class="search" type="search" placeholder="🔍 Tìm tên của bạn…"/>
 <div class="list">
   <div v-for="p in shown" :key="p.member.id" class="person">
-    <div class="name">{{p.member.fullName}}<small v-if="p.group"> · {{p.group}}</small></div>
+    <div class="name">{{p.member.fullName}}<small v-if="p.className"> ({{p.className}})</small></div>
     <span v-if="statusOf(p.member.id)==='confirmed'" class="chip ok">✅ Đã xác nhận</span>
     <span v-else-if="statusOf(p.member.id)==='pending'" class="end"><button v-if="undoLeft(p.member.id)" class="undo" :disabled="busy" @click="undo(p.member.id)">↩ Hủy <small>({{undoLeft(p.member.id)}}′)</small></button><span class="chip wait">🙋 Chờ duyệt</span></span>
     <button v-else class="go" @click="ask(p.member)">Tôi đã tham gia</button>
@@ -68,7 +69,7 @@ const dateLabel=`${props.schedule.date.slice(8,10)}/${props.schedule.date.slice(
 <div class="subs">
   <div class="subs-title">🔄 Tôi đến làm thay</div>
   <div v-for="m in subsCheckedIn" :key="m.id" class="person"><div class="name">{{m.fullName}}</div><span v-if="statusOf(m.id)==='confirmed'" class="chip ok">✅ Đã xác nhận</span><span v-else class="end"><button v-if="undoLeft(m.id)" class="undo" :disabled="busy" @click="undo(m.id)">↩ Hủy <small>({{undoLeft(m.id)}}′)</small></button><span class="chip wait">🙋 Chờ duyệt</span></span></div>
-  <div class="add-sub"><select v-model="pickSub" aria-label="Chọn tên người làm thay"><option value="">Chọn tên của bạn…</option><option v-for="m in others.filter(x=>statusOf(x.id)==='none')" :key="m.id" :value="m.id">{{m.fullName}}</option></select><button :disabled="!pickSub" @click="askSub">Check-in</button></div>
+  <div class="add-sub"><select v-model="pickSub" aria-label="Chọn tên người làm thay"><option value="">Chọn tên của bạn…</option><option v-for="m in others.filter(x=>statusOf(x.id)==='none')" :key="m.id" :value="m.id">{{nameWithClass(m,data.classes)}}</option></select><button :disabled="!pickSub" @click="askSub">Check-in</button></div>
 </div>
 </div>
 <div class="foot">

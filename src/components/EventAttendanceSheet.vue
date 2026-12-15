@@ -7,6 +7,7 @@ import { weekdayLabel } from '@/utils/date'
 import { eventBranchIds, eventRosterMembers, eventScopeLabel, isScoped } from '@/utils/eventScope'
 import { ABSENCE_LIMIT, EVENT_KIND, monthMisses } from '@/utils/eventReport'
 import { STATUS_META } from '@/utils/kpi'
+import { classNameOf, compareByClass, nameWithClass, sortByClass } from '@/utils/memberClass'
 import { normalizeVi } from '@/utils/normalize'
 import { textOn } from '@/utils/roles'
 // canMark: Ban điều hành marks every branch, a branch leader helps with their own. canManage: edit/delete the event (Ban điều hành only)
@@ -16,27 +17,27 @@ const STATUSES:AttendanceStatus[]=['PRESENT','LATE','EXCUSED','ABSENT']
 const HELPER_STATUSES:AttendanceStatus[]=['PRESENT','LATE']
 const own=computed(()=>props.marks.filter(m=>m.eventId===props.event.id))
 const wasMarked=computed(()=>own.value.length>0)
-type Row={memberId:string;name:string;branchId:string;group:string;status:AttendanceStatus|null;helper:boolean}
+type Row={memberId:string;name:string;branchId:string;className:string;status:AttendanceStatus|null;helper:boolean}
 const expectedBranchIds=eventBranchIds(props.event,props.branches)
 const attendanceBranches=props.branches.filter(b=>expectedBranchIds.includes(b.id))
 const expectedMembers=eventRosterMembers(props.event,props.branches,props.members)
 // Every active member of the expected branch(es), plus anyone already marked who has since left.
 // A branch never marked starts all "Có mặt" (when I may mark it) so only absentees need a tap; someone added to a marked branch later starts blank.
-const className=(id?:string|null)=>id?props.classes.find(c=>c.id===id)?.name??'':''
+const classOf=(memberId:string)=>classNameOf(props.classes,props.members.find(m=>m.id===memberId)?.classId)
 function branchRows(branchId:string, marks:EventMark[], startBlank=marks.some(m=>m.branchId===branchId)||!props.canMark(branchId)):Row[]{
   const list:Row[]=[]
   for(const m of expectedMembers.filter(x=>x.branchId===branchId)){
     const prev=marks.find(x=>x.memberId===m.id)
     // Marked under another branch (moved since): stays with the branch it was marked in
     if(prev&&prev.branchId!==branchId)continue
-    list.push({memberId:m.id,name:m.fullName,branchId,group:className(m.classId),status:prev?.status??(startBlank?null:'PRESENT'),helper:false})
+    list.push({memberId:m.id,name:m.fullName,branchId,className:classNameOf(props.classes,m.classId),status:prev?.status??(startBlank?null:'PRESENT'),helper:false})
   }
-  for(const m of marks.filter(x=>x.branchId===branchId&&!list.some(r=>r.memberId===x.memberId)))list.push({memberId:m.memberId,name:m.memberName,branchId,group:'',status:m.status,helper:false})
+  for(const m of marks.filter(x=>x.branchId===branchId&&!list.some(r=>r.memberId===x.memberId)))list.push({memberId:m.memberId,name:m.memberName,branchId,className:classOf(m.memberId),status:m.status,helper:false})
   return list
 }
 const rows=ref<Row[]>([
   ...attendanceBranches.flatMap(b=>branchRows(b.id,own.value)),
-  ...own.value.filter(m=>!expectedBranchIds.includes(m.branchId)).map(m=>({memberId:m.memberId,name:m.memberName,branchId:m.branchId,group:'',status:m.status,helper:true})),
+  ...own.value.filter(m=>!expectedBranchIds.includes(m.branchId)).map(m=>({memberId:m.memberId,name:m.memberName,branchId:m.branchId,className:classOf(m.memberId),status:m.status,helper:true})),
 ])
 const anyMarkable=attendanceBranches.some(b=>props.canMark(b.id))||props.canManage
 const active=ref(props.startBranch&&attendanceBranches.some(b=>b.id===props.startBranch)?props.startBranch:(attendanceBranches[0]?.id??''))
@@ -51,7 +52,7 @@ const helperBranchPick=ref('')
 const helperIds=computed(()=>new Set(helpers.value.map(r=>r.memberId)))
 const possibleHelpers=computed(()=>{
   const rosterIds=new Set(rows.value.filter(r=>!r.helper).map(r=>r.memberId))
-  return props.members.filter(m=>m.active&&!expectedBranchIds.includes(m.branchId)&&!rosterIds.has(m.id)).sort((a,b)=>a.fullName.localeCompare(b.fullName,'vi'))
+  return sortByClass(props.members.filter(m=>m.active&&!expectedBranchIds.includes(m.branchId)&&!rosterIds.has(m.id)),props.classes)
 })
 const helperBranches=computed(()=>props.branches.filter(b=>possibleHelpers.value.some(m=>m.branchId===b.id)))
 const helperBranchMembers=computed(()=>possibleHelpers.value.filter(m=>m.branchId===helperBranchPick.value))
@@ -62,27 +63,16 @@ function toggleHelper(member:Member){
   removedHelpers.value=removedHelpers.value.filter(id=>id!==member.id)
   // Ticked again after being taken out: back to the status already saved
   const saved=own.value.find(m=>m.memberId===member.id)
-  rows.value.push({memberId:member.id,name:member.fullName,branchId:saved?.branchId??member.branchId,group:'',status:saved?.status??'PRESENT',helper:true})
+  rows.value.push({memberId:member.id,name:member.fullName,branchId:saved?.branchId??member.branchId,className:classNameOf(props.classes,member.classId),status:saved?.status??'PRESENT',helper:true})
 }
 function removeHelper(r:Row){
   if(own.value.some(m=>m.memberId===r.memberId))removedHelpers.value.push(r.memberId)
   rows.value=rows.value.filter(x=>x.memberId!==r.memberId)
 }
 const branchName=(id:string)=>props.branches.find(b=>b.id===id)?.name??'Ngành khác'
-const groups=computed(()=>{
+const shown=computed(()=>{
   const needle=normalizeVi(q.value.trim())
-  const byName=new Map<string,Row[]>()
-  for(const row of inBranch.value){
-    const group=byName.get(row.group)
-    if(group)group.push(row)
-    else byName.set(row.group,[row])
-  }
-  return Array.from(byName,([name,rows])=>({
-    name,
-    rows,
-    visibleRows:needle?rows.filter(row=>normalizeVi(row.name).includes(needle)):rows,
-  })).filter(group=>group.visibleRows.length)
-    .sort((a,b)=>a.name.localeCompare(b.name,'vi'))
+  return inBranch.value.filter(r=>!needle||normalizeVi(`${r.name} ${r.className}`).includes(needle)).sort(compareByClass)
 })
 const blank=computed(()=>rows.value.filter(r=>!r.helper&&!r.status&&props.canMark(r.branchId)).length)
 function markAll(event:Event, roster:Row[]){
@@ -142,20 +132,15 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
     <button v-if="canClearBranch" type="button" class="clear-branch" :disabled="busy" @click="clearBranch">{{action==='clearing'?'Đang bỏ…':'Bỏ điểm danh cả ngành'}}</button>
   </div>
 </div>
-<input v-if="inBranch.length>10" v-model="q" class="search" type="search" placeholder="🔍 Tìm tên…"/>
+<input v-if="inBranch.length>10" v-model="q" class="search" type="search" placeholder="🔍 Tìm tên hoặc lớp…"/>
 <p v-if="!inBranch.length" class="empty">Ngành này chưa có thành viên. Thêm ở mục 👥 Thành viên.</p>
 <div class="list">
-  <template v-for="g in groups" :key="g.name">
-    <div v-if="g.name" class="group">
-      <span>👥 {{g.name}} <small>({{g.rows.length}})</small></span>
-    </div>
-    <div v-for="r in g.visibleRows" :key="r.memberId" class="person" :class="{blank:!r.status&&canMark(r.branchId)}">
-      <div class="name">{{r.name}}<small v-if="!r.status"> · chưa điểm danh</small><span v-if="misses(r)>=ABSENCE_LIMIT" class="warn-tag">⚠️ Nghỉ {{misses(r)}} buổi công tác tháng {{month}}</span></div>
-      <div v-if="canMark(r.branchId)" class="seg"><button v-for="st in STATUSES" :key="st" :disabled="busy" :class="{on:r.status===st}" :style="{'--c':STATUS_META[st].color}" @click="r.status=st">{{STATUS_META[st].icon}}<span>{{STATUS_META[st].short}}</span></button></div>
-      <div v-else-if="r.status" class="badge" :style="{'--c':STATUS_META[r.status].color}">{{STATUS_META[r.status].icon}} {{STATUS_META[r.status].label}}</div>
-    </div>
-  </template>
-  <p v-if="q&&!groups.length" class="empty">Không tìm thấy "{{q}}".</p>
+  <div v-for="r in shown" :key="r.memberId" class="person" :class="{blank:!r.status&&canMark(r.branchId)}">
+    <div class="name">{{r.name}}<small v-if="r.className" class="cls"> ({{r.className}})</small><small v-if="!r.status"> · chưa điểm danh</small><span v-if="misses(r)>=ABSENCE_LIMIT" class="warn-tag">⚠️ Nghỉ {{misses(r)}} buổi công tác tháng {{month}}</span></div>
+    <div v-if="canMark(r.branchId)" class="seg"><button v-for="st in STATUSES" :key="st" :disabled="busy" :class="{on:r.status===st}" :style="{'--c':STATUS_META[st].color}" @click="r.status=st">{{STATUS_META[st].icon}}<span>{{STATUS_META[st].short}}</span></button></div>
+    <div v-else-if="r.status" class="badge" :style="{'--c':STATUS_META[r.status].color}">{{STATUS_META[r.status].icon}} {{STATUS_META[r.status].label}}</div>
+  </div>
+  <p v-if="q&&!shown.length" class="empty">Không tìm thấy "{{q}}".</p>
 </div>
 <section v-if="isScoped(event)" class="helpers">
   <div class="helper-head"><strong>🤝 Người hỗ trợ ngoài phạm vi <span v-if="helpers.length">({{helpers.length}})</span></strong></div>
@@ -168,14 +153,14 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
       <div v-if="helperBranchPick" class="helper-checkboxes">
         <label v-for="member in helperBranchMembers" :key="member.id">
           <input type="checkbox" :checked="helperIds.has(member.id)" :disabled="busy" @change="toggleHelper(member)"/>
-          <span>{{member.fullName}}</span>
+          <span>{{nameWithClass(member,classes)}}</span>
         </label>
       </div>
     </div>
   </template>
   <p v-if="!helpers.length" class="empty">Chưa có người hỗ trợ từ ngành khác.</p>
   <div v-for="r in helpers" :key="r.memberId" class="person helper-person">
-    <div class="name">{{r.name}} <small>· {{branchName(r.branchId)}}</small></div>
+    <div class="name">{{r.name}} <small class="cls">({{r.className||branchName(r.branchId)}})</small></div>
     <div v-if="canManage" class="helper-actions"><div class="seg"><button v-for="st in HELPER_STATUSES" :key="st" :class="{on:r.status===st}" :style="{'--c':STATUS_META[st].color}" @click="r.status=st">{{STATUS_META[st].icon}}<span>{{STATUS_META[st].short}}</span></button></div><button class="remove-helper" @click="removeHelper(r)">✕ Bỏ</button></div>
     <div v-else-if="r.status" class="badge" :style="{'--c':STATUS_META[r.status].color}">{{STATUS_META[r.status].icon}} {{STATUS_META[r.status].label}}</div>
   </div>
@@ -218,7 +203,7 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
 .helper-checkboxes label{display:flex;align-items:center;gap:7px;min-height:36px;border-radius:8px;padding:5px 7px;font-size:.76rem;font-weight:700;color:#334155;cursor:pointer}
 .helper-checkboxes label:has(input:checked){background:#eff6ff;color:#1d4ed8}
 .helper-checkboxes input{width:17px;height:17px;flex:none;accent-color:#2563eb}
-.group{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-weight:900;font-size:.86rem;color:#334155}.group small{color:#64748b;font-weight:700}
+
 .empty{margin:0;color:#64748b;font-size:.82rem;text-align:center}
 .err{margin:0;color:#b91c1c;font-weight:700;font-size:.82rem}.warn{margin:0;color:#b45309;font-weight:700;font-size:.76rem}
 .admin-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.admin-row button{border:1px solid #e2e8f0;background:#fff;border-radius:12px;padding:9px;font-weight:800;color:#475569;font-size:.84rem}.admin-row .danger{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
@@ -230,4 +215,5 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
 }
 /* Narrow phones: icon above its label so "Có phép" still fits */
 @media (max-width:385px){.person:not(.helper-person) .seg button{flex-direction:column;gap:1px}}
+.name small.cls{color:#64748b;font-weight:600}
 </style>

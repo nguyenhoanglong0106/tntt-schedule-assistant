@@ -325,10 +325,6 @@ export async function importSchoolYear(year:number,rows:YearRow[],leave:string[]
   const {error}=await supabase.rpc('import_school_year',{p_year:year,p_rows:rows.map(r=>({id:r.id,full_name:r.fullName,branch_id:r.branchId,class_name:r.className})),p_leave:leave})
   if(error)throw error
 }
-export async function deactivateClass(id:string):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.formerClasses=[...(d.formerClasses??[]),...d.classes.filter(x=>x.id===id)];d.classes=d.classes.filter(x=>x.id!==id);writeDemo(d);return}
-  const {error}=await supabase.from('classes').update({active:false}).eq('id',id);if(error)throw error
-}
 export function setDemoProfile(profile:Profile){localStorage.setItem(DEMO_PROFILE_KEY,JSON.stringify(profile))}
 
 export async function markNotificationRead(id:string):Promise<void>{ if(!isSupabaseConfigured||!supabase)return; const{error}=await supabase.from('notifications').update({read_at:new Date().toISOString()}).eq('id',id);if(error)throw error }

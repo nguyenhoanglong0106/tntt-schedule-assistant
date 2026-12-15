@@ -3,6 +3,7 @@ import { computed, reactive, watch, ref } from 'vue'
 import { REMINDER_PRESETS } from '@/lib/constants'
 import type { AppData, Assignee, Profile, Schedule, TaskCode } from '@/types'
 import { endOfWeek, formatShortDate, readingBranchForDate, startOfWeek, todayISO } from '@/utils/date'
+import { sortByClass } from '@/utils/memberClass'
 import { normalizeVi } from '@/utils/normalize'
 import { isRetiredTask } from '@/utils/kpi'
 import TimeInput24 from '@/components/TimeInput24.vue'
@@ -65,7 +66,7 @@ const groupedChoices=computed(()=>{
   const q=normalizeVi(form.search); const bid=effectiveBranch.value
   const matches=(label:string)=>!q||normalizeVi(label).includes(q)
   const groups:{label:string;items:Choice[]}[]=[]
-  const members=props.data.members.filter(m=>m.branchId===bid&&matches(memberLabel(m.id))).sort((a,b)=>memberLabel(a.id).localeCompare(memberLabel(b.id),'vi')).map(m=>({key:`M:${m.id}`,label:memberLabel(m.id),type:'MEMBER' as const,id:m.id}))
+  const members=sortByClass(props.data.members.filter(m=>m.branchId===bid&&matches(memberLabel(m.id))),props.data.classes).map(m=>({key:`M:${m.id}`,label:memberLabel(m.id),type:'MEMBER' as const,id:m.id}))
   if(members.length)groups.push({label:'Người',items:members})
   return groups
 })

@@ -2,19 +2,22 @@
 import { ref } from 'vue'
 import type { ClassGroup, Member } from '@/types'
 import type { MemberDetails } from '@/services/dataService'
+import { NEW_CLASS } from '@/utils/memberClass'
 const props=defineProps<{member:Member;classes:ClassGroup[];history?:{year:string;group:string;note:string}[]}>()
-const emit=defineEmits<{cancel:[];save:[MemberDetails]}>()
-const fullName=ref(props.member.fullName);const classId=ref(props.member.classId??'');const error=ref('')
+const emit=defineEmits<{cancel:[];save:[MemberDetails&{newClass?:string}]}>()
+const fullName=ref(props.member.fullName);const classId=ref(props.member.classId??'');const newClass=ref('');const error=ref('')
 function save(){
   if(!fullName.value.trim()){error.value='Vui lòng nhập họ tên.';return}
-  emit('save',{fullName:fullName.value.trim(),classId:classId.value||null})
+  if(classId.value===NEW_CLASS&&!newClass.value.trim()){error.value='Vui lòng nhập tên lớp mới.';return}
+  emit('save',{fullName:fullName.value.trim(),classId:classId.value||null,...(classId.value===NEW_CLASS?{newClass:newClass.value}:{})})
 }
 </script>
 <template><Teleport to="body"><div class="overlay sheet-overlay" @click.self="emit('cancel')"><section class="sheet">
 <div class="head"><strong>✏️ Thông tin thành viên</strong><button class="x" @click="emit('cancel')">✕</button></div>
 <div class="body">
 <label>Họ tên<input v-model="fullName" placeholder="Họ tên"></label>
-<label>Lớp<select v-model="classId"><option value="">Không chọn lớp</option><option v-for="c in classes" :key="c.id" :value="c.id">{{c.name}}</option></select></label>
+<label>Lớp<select v-model="classId"><option value="">Không chọn lớp</option><option v-for="c in classes" :key="c.id" :value="c.id">{{c.name}}</option><option :value="NEW_CLASS">＋ Lớp mới…</option></select></label>
+<label v-if="classId===NEW_CLASS">Tên lớp mới<input v-model="newClass" placeholder="vd: Ấu Nhi 2A"></label>
 <div v-if="history?.length" class="years"><span>Các năm học</span><div v-for="h in history" :key="h.year"><b>{{h.year}}</b><span>{{h.group}}</span><small>{{h.note}}</small></div></div>
 <p v-if="error" class="err">{{error}}</p>
 </div>

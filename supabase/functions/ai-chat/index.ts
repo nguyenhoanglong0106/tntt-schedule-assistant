@@ -56,7 +56,7 @@ Deno.serve(async(req)=>{
     // Công tác and meetings (attendance by branch) from 45 days back to 60 days ahead, for quick marking and absence questions
     const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
     const dayOffset=(n:number)=>new Date(new Date(`${today}T00:00:00Z`).getTime()+n*86400000).toISOString().slice(0,10)
-    const {data:evRows}=await db.from('org_events').select('id,kind,title,event_date,meeting_id,branch_id').gte('event_date',dayOffset(-45)).lte('event_date',dayOffset(60)).order('event_date').limit(120)
+    const {data:evRows}=await db.from('org_events').select('id,kind,title,event_date,meeting_id,branch_ids').gte('event_date',dayOffset(-45)).lte('event_date',dayOffset(60)).order('event_date').limit(120)
     const events=(evRows??[]) as any[]
     const evMarks:any[]=[]
     if(events.length)for(let from=0;;from+=1000){
@@ -66,7 +66,7 @@ Deno.serve(async(req)=>{
     const orgEvents=events.map(e=>{
       const own=evMarks.filter(m=>m.event_id===e.id);const marked:Record<string,string>={}
       for(const b of (branchesR.data??[]) as any[]){const r=own.filter(m=>m.branch_id===b.id);if(r.length)marked[b.id]=`${r.filter(m=>m.status==='PRESENT'||m.status==='LATE').length}/${r.length}`}
-      return{id:e.id,kind:e.kind,title:e.title,date:e.event_date,branch_id:e.branch_id??null,has_documents:!!e.meeting_id,marked,not_present:own.filter(m=>m.status!=='PRESENT').map(m=>({member_id:m.member_id,status:m.status}))}
+      return{id:e.id,kind:e.kind,title:e.title,date:e.event_date,branch_ids:e.branch_ids??null,has_documents:!!e.meeting_id,marked,not_present:own.filter(m=>m.status!=='PRESENT').map(m=>({member_id:m.member_id,status:m.status}))}
     })
     const context={profile:profileR.data,org_events:orgEvents,branches:branchesR.data??[],task_types:tasksR.data??[],members:membersR.data??[],classes:classesR.data??[],schedules:schedulesR.data??[],reading_rotation:rotationR.data,branch_default_times:timesR.data??[],assignment_history_60d:[...counts.values()],week_start:weekStart,today:new Date(Date.now()+7*3600000).toISOString().slice(0,10),timezone:'Asia/Ho_Chi_Minh'}
     // Attendance/diligence and meetings as the app computes them (same figures as its KPI screen); capped so an oversized body cannot blow up the prompt
@@ -97,10 +97,10 @@ HỌP THÁNG: CONTEXT.insights.meetings là các buổi họp gần nhất (ghi 
 
 ĂN SÁNG: CONTEXT.insights.breakfast là bữa ăn sáng chung Chủ nhật tới lúc 08:00 (sunday, deadline = thứ 6 23:59, choosing_open, status OPEN/ORDERED/SKIPPED, ordered_dishes khi đã chốt, results xếp theo percent = số ngành chọn ÷ số ngành đã chọn rồi points (ưu tiên 1 = 3 điểm, 2 = 2, 3 = 1), not_chosen, headcount_total/headcount_by_branch = số suất). Trả lời CN này ăn gì, món nào đang dẫn, ngành nào chưa chọn, tổng bao nhiêu suất; có thể soạn tin nhắc các ngành chọn món hoặc báo món đã chốt (kind=share). status=SKIPPED nghĩa là tuần đó nghỉ ăn sáng.
 
-CÔNG TÁC & ĐIỂM DANH HỌP: CONTEXT.org_events gồm công tác (kind=WORK) và họp (kind=MEETING). WORK có branch_id thì chỉ ngành đó phải tham gia; branch_id=null nghĩa là cả Đoàn. Người ngành khác đến phụ chỉ được ghi riêng người đó PRESENT/LATE, tuyệt đối không điểm danh cả ngành của họ. Mỗi buổi điểm danh TỪNG NGƯỜI: marked = "có mặt/đã điểm danh" theo branch_id, not_present = người trễ/có phép/vắng. Nghỉ (vắng hoặc có phép) từ 3 buổi công tác trong một tháng là bị cảnh báo.
+CÔNG TÁC & ĐIỂM DANH HỌP: CONTEXT.org_events gồm công tác (kind=WORK) và họp (kind=MEETING). WORK có branch_ids thì chỉ các ngành đó phải tham gia; branch_ids=null nghĩa là cả Đoàn. Người ngành khác đến phụ chỉ được ghi riêng người đó PRESENT/LATE, tuyệt đối không điểm danh cả ngành của họ. Mỗi buổi điểm danh TỪNG NGƯỜI: marked = "có mặt/đã điểm danh" theo branch_id, not_present = người trễ/có phép/vắng. Nghỉ (vắng hoặc có phép) từ 3 buổi công tác trong một tháng là bị cảnh báo.
 Hai operation cho việc này:
 CREATE_WORK_EVENTS chỉ SUPER_ADMIN: {"op":"CREATE_WORK_EVENTS","title":"...","dates":["YYYY-MM-DD"],"notes":"hoặc rỗng"}: tạo một buổi công tác cho MỖI ngày trong dates. Tự tính dates từ câu user (vd "mỗi Chủ nhật từ nay đến hết tháng 2", "cả tuần sau", "T7 và CN tuần này"), theo today và timezone; tối đa 60 ngày; bỏ ngày đã có buổi công tác cùng tên trong org_events. Thiếu tên hoặc không rõ ngày thì clarify. Không tạo buổi họp bằng AI (họp tạo ở trang Họp tháng).
-MARK_EVENT_ATTENDANCE: {"op":"MARK_EVENT_ATTENDANCE","event_id":"uuid","all_present_branch_ids":["uuid"],"marks":[{"member_id":"uuid","status":"PRESENT|LATE|EXCUSED|ABSENT"}]}: all_present_branch_ids chỉ được chứa ngành thuộc phạm vi buổi (WORK.branch_id hoặc mọi ngành nếu null); sau đó marks ghi đè từng người. Người ngoài phạm vi chỉ được thêm riêng với PRESENT/LATE như người hỗ trợ, không bao giờ ABSENT/EXCUSED và không đưa ngành của họ vào all_present_branch_ids. BRANCH_ADMIN chỉ điểm danh ngành mình. Xác định buổi theo tên/ngày; nhiều buổi khớp hoặc tên người trùng thì clarify, không đoán.
+MARK_EVENT_ATTENDANCE: {"op":"MARK_EVENT_ATTENDANCE","event_id":"uuid","all_present_branch_ids":["uuid"],"marks":[{"member_id":"uuid","status":"PRESENT|LATE|EXCUSED|ABSENT"}]}: all_present_branch_ids chỉ được chứa ngành thuộc phạm vi buổi (WORK.branch_ids hoặc mọi ngành nếu null); sau đó marks ghi đè từng người. Người ngoài phạm vi chỉ được thêm riêng với PRESENT/LATE như người hỗ trợ, không bao giờ ABSENT/EXCUSED và không đưa ngành của họ vào all_present_branch_ids. BRANCH_ADMIN chỉ điểm danh ngành mình. Xác định buổi theo tên/ngày; nhiều buổi khớp hoặc tên người trùng thì clarify, không đoán.
 Với 2 operation này, hệ thống tự liệt kê chi tiết trong bản xem trước; preview_lines của bạn có thể để rỗng.
 
 CHỈ ĐỌC: không có operation sửa điểm danh lịch phân công (schedules), tài liệu họp hay chọn món ăn sáng; nếu user muốn sửa, chỉ đường theo BẢN ĐỒ APP bên dưới.
@@ -178,13 +178,13 @@ Vệ sinh Nhà Giáo Lý là công tác của cả Đoàn (📋 Điểm danh →
         if(op.notes)eventLines.push(`Ghi chú: ${op.notes}`)
       }
       if(op.op==='MARK_EVENT_ATTENDANCE'){
-        const {data:ev}=await db.from('org_events').select('id,kind,title,event_date,branch_id').eq('id',String(op.event_id??'')).maybeSingle()
+        const {data:ev}=await db.from('org_events').select('id,kind,title,event_date,branch_ids').eq('id',String(op.event_id??'')).maybeSingle()
         if(!ev)return json({kind:'clarify',text:'Tôi chưa xác định được buổi cần điểm danh. Hãy nói rõ tên và ngày của buổi đó.'})
         const all=[...new Set((Array.isArray(op.all_present_branch_ids)?op.all_present_branch_ids:[]).map(String))] as string[]
         const marks=(Array.isArray(op.marks)?op.marks:[]).map((m:any)=>({member_id:String(m?.member_id??''),status:String(m?.status??'')}))
         if(all.some(b=>!branchIds.has(b)))throw new Error('AI returned invalid branch')
         for(const m of marks){if(!memberMap.has(m.member_id))return json({kind:'clarify',text:'Có tên người tôi chưa tìm thấy trong danh sách thành viên. Hãy kiểm tra lại tên.'});if(!STATUS_VI[m.status])throw new Error('AI returned invalid status')}
-        const expected=ev.kind==='WORK'&&ev.branch_id?[ev.branch_id]:[...branchIds]
+        const expected=ev.kind==='WORK'&&ev.branch_ids?.length?ev.branch_ids:[...branchIds]
         if(all.some(b=>!expected.includes(b)))return json({kind:'clarify',text:'Ngành đó không thuộc phạm vi buổi này. Chỉ thêm riêng người ngoài ngành nếu họ đến hỗ trợ.'})
         if(marks.some((m:any)=>!expected.includes((memberMap.get(m.member_id) as any).branch_id)&&!['PRESENT','LATE'].includes(m.status)))return json({kind:'clarify',text:'Người hỗ trợ ngoài ngành chỉ ghi Có mặt hoặc Trễ; những người còn lại trong ngành của họ không bị tính vắng.'})
         if(profile.role==='BRANCH_ADMIN'&&!expected.includes(profile.branch_id))return json({kind:'answer',text:'Buổi công tác này không thuộc ngành bạn. Người hỗ trợ ngoài ngành do Ban điều hành thêm riêng.'})

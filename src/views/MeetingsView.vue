@@ -10,6 +10,7 @@ import { deleteMeeting, deleteMeetingFile, listMeetings, markMeetingViewed, MAX_
 import type { EventMark, Meeting, MeetingFile, OrgEvent } from '@/types'
 import { todayISO, weekdayLabel } from '@/utils/date'
 import { canEditBranch, homeBranch } from '@/utils/roles'
+import { allClasses, membersOn } from '@/utils/schoolYear'
 const router=useRouter();const route=useRoute();const {state,refresh,isSuper,readOnly}=useApp()
 const meetings=ref<Meeting[]>([]);const loading=ref(true);const loadError=ref('');const toast=ref('')
 const openId=ref<string|null>(null)
@@ -29,6 +30,8 @@ onMounted(async()=>{
   // Leaders' documents, not for the shared thư ký ngành login
   if(readOnly.value){router.replace('/profile');return}
   await load()
+  // "＋ Tạo buổi họp" in Điểm danh: straight to the form; dropped from the address so Back or a reload does not reopen it
+  if(route.query.new&&isSuper.value){newMeeting();router.replace('/meetings');return}
   // Opened from Điểm danh họp & công tác ("📁 Tài liệu họp"): that meeting, otherwise the latest
   const wanted=meetings.value.find(m=>m.id===route.query.open)??meetings.value[0];if(wanted)toggle(wanted)
 })
@@ -192,7 +195,7 @@ function step(d:number){if(!viewer.value)return;const n=viewer.value.list.length
 </article>
 </div>
 <div v-if="toast" class="toast">{{toast}}</div>
-<EventAttendanceSheet v-if="marking&&state.data" :key="marking.event.id" :event="marking.event" :events="[]" :marks="marking.marks" :branches="state.data.branches" :members="state.data.members" :classes="state.data.classes" :can-mark="canMark" :can-manage="false" :start-branch="homeBranch(state.profile)" @close="marking=null" @saved="onMarked"/>
+<EventAttendanceSheet v-if="marking&&state.data" :key="marking.event.id" :event="marking.event" :events="[]" :marks="marking.marks" :branches="state.data.branches" :members="membersOn(state.data,marking.event.date)" :classes="allClasses(state.data)" :can-mark="canMark" :can-manage="false" :start-branch="homeBranch(state.profile)" @close="marking=null" @saved="onMarked"/>
 
 <Teleport to="body"><div v-if="editing" class="overlay sheet-overlay" @click.self="editing=null"><section class="sheet">
   <div class="s-head"><strong>{{editing.id?'✏️ Sửa buổi họp':'📁 Tạo buổi họp'}}</strong><button class="x" @click="editing=null">✕</button></div>

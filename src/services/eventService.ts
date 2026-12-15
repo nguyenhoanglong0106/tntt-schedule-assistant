@@ -5,12 +5,13 @@ import { addMonths } from '@/utils/date'
 // ── Demo mode: events and marks live in localStorage ─────────────────────────
 const DEMO_KEY = 'tntt-demo-events-v1'
 type DemoStore = { events: OrgEvent[]; marks: EventMark[] }
-const readDemo = (): DemoStore => { try { return JSON.parse(localStorage.getItem(DEMO_KEY) ?? '') } catch { return { events: [], marks: [] } } }
+// Older demo events had a single branchId
+const readDemo = (): DemoStore => { try { const d = JSON.parse(localStorage.getItem(DEMO_KEY) ?? ''); for (const e of d.events) e.branchIds ??= e.branchId ? [e.branchId] : null; return d } catch { return { events: [], marks: [] } } }
 const writeDemo = (d: DemoStore) => localStorage.setItem(DEMO_KEY, JSON.stringify(d))
 
 // A request returns at most 1000 rows; a year of events across five branches is several thousand marks
-const EVENT_COLS = 'id,kind,title,event_date,start_time,notes,created_at,meeting_id,branch_id'
-const toEvent = (e: any): OrgEvent => ({ id: e.id, kind: e.kind, title: e.title, date: e.event_date, startTime: e.start_time?.slice(0,5) ?? null, notes: e.notes, createdAt: e.created_at, meetingId: e.meeting_id ?? null, branchId: e.branch_id ?? null })
+const EVENT_COLS = 'id,kind,title,event_date,start_time,notes,created_at,meeting_id,branch_ids'
+const toEvent = (e: any): OrgEvent => ({ id: e.id, kind: e.kind, title: e.title, date: e.event_date, startTime: e.start_time?.slice(0,5) ?? null, notes: e.notes, createdAt: e.created_at, meetingId: e.meeting_id ?? null, branchIds: e.branch_ids ?? null })
 const PAGE = 1000
 async function allMarks(): Promise<any[]> {
   const out: any[] = []
@@ -59,16 +60,16 @@ export async function monthWorkMisses(month: string): Promise<{ events: OrgEvent
   }
 }
 
-export async function saveEvent(input: { id?: string; kind: EventKind; title: string; date: string; startTime?: string | null; notes: string | null; branchId?: string | null }): Promise<string> {
+export async function saveEvent(input: { id?: string; kind: EventKind; title: string; date: string; startTime?: string | null; notes: string | null; branchIds?: string[] | null }): Promise<string> {
   if (!isSupabaseConfigured || !supabase) {
     const d = readDemo()
     const existing = d.events.find(e => e.id === input.id)
-    if (existing) { Object.assign(existing, { kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null }); writeDemo(d); return existing.id }
+    if (existing) { Object.assign(existing, { kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchIds: input.branchIds ?? null }); writeDemo(d); return existing.id }
     const id = crypto.randomUUID()
-    d.events.push({ id, kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null, createdAt: new Date().toISOString() })
+    d.events.push({ id, kind: input.kind, title: input.title, date: input.date, startTime: input.startTime ?? null, notes: input.notes, branchIds: input.branchIds ?? null, createdAt: new Date().toISOString() })
     writeDemo(d); return id
   }
-  const row = { kind: input.kind, title: input.title, event_date: input.date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_id: input.kind === 'WORK' ? input.branchId ?? null : null }
+  const row = { kind: input.kind, title: input.title, event_date: input.date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_ids: input.kind === 'WORK' ? input.branchIds ?? null : null }
   const { data, error } = input.id
     ? await supabase.from('org_events').update(row).eq('id', input.id).select('id').single()
     : await supabase.from('org_events').insert(row).select('id').single()
@@ -77,16 +78,16 @@ export async function saveEvent(input: { id?: string; kind: EventKind; title: st
 }
 
 /** One event per date, same kind/title/notes (a công tác lasting several days); each day is marked on its own */
-export async function createEvents(input: { kind: EventKind; title: string; startTime?: string | null; notes: string | null; branchId?: string | null }, dates: string[]): Promise<string[]> {
+export async function createEvents(input: { kind: EventKind; title: string; startTime?: string | null; notes: string | null; branchIds?: string[] | null }, dates: string[]): Promise<string[]> {
   if (!dates.length) return []
   if (!isSupabaseConfigured || !supabase) {
     const d = readDemo(); const now = new Date().toISOString()
-    const created = dates.map(date => ({ id: crypto.randomUUID(), kind: input.kind, title: input.title, date, startTime: input.startTime ?? null, notes: input.notes, branchId: input.branchId ?? null, createdAt: now }))
+    const created = dates.map(date => ({ id: crypto.randomUUID(), kind: input.kind, title: input.title, date, startTime: input.startTime ?? null, notes: input.notes, branchIds: input.branchIds ?? null, createdAt: now }))
     d.events.push(...created); writeDemo(d); return created.map(e => e.id)
   }
   // A single insert: either every day is created or none
   const { data, error } = await supabase.from('org_events')
-    .insert(dates.map(date => ({ kind: input.kind, title: input.title, event_date: date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_id: input.kind === 'WORK' ? input.branchId ?? null : null }))).select('id')
+    .insert(dates.map(date => ({ kind: input.kind, title: input.title, event_date: date, start_time: input.kind === 'WORK' ? input.startTime ?? null : null, notes: input.notes, branch_ids: input.kind === 'WORK' ? input.branchIds ?? null : null }))).select('id')
   if (error) throw error
   return (data ?? []).map(r => r.id)
 }

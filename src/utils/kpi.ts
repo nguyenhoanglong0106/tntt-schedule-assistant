@@ -1,6 +1,8 @@
 import type { AppData, AttendanceStatus, Checkin, Member, Profile, Schedule } from '@/types'
 import { addDays } from './date'
+import { eventIncludesBranch } from './eventScope'
 import { canEditBranch } from './roles'
+import { allClasses, allMembers, membersInYear, membersOn, schoolYearOf } from './schoolYear'
 
 export const STATUS_META: Record<AttendanceStatus, { label: string; short: string; icon: string; color: string }> = {
   PRESENT: { label: 'Có mặt', short: 'Có mặt', icon: '✅', color: '#16a34a' },
@@ -47,8 +49,8 @@ export const isGroupTask =(s: Schedule) => !s.assignees.length || s.assignees.so
 
 /** Group members of a schedule, one entry per person: everyone in an assigned class, or the whole branch when nobody was picked */
 export function groupMembersOf(s: Schedule, data: AppData): { member: Member; group: string }[] {
-  const active = data.members.filter(m => m.active && m.branchId === s.branchId)
-  const className = (id?: string | null) => data.classes.find(c => c.id === id)?.name ?? 'Chưa xếp lớp'
+  const active = membersOn(data, s.date).filter(m => m.active && m.branchId === s.branchId)
+  const className = (id?: string | null) => allClasses(data).find(c => c.id === id)?.name ?? 'Chưa xếp lớp'
   if (!s.assignees.length) return active.map(member => ({ member, group: className(member.classId) }))
   return s.assignees.filter(a => a.type === 'CLASS').flatMap(a => active.filter(m => m.classId === a.classId).map(member => ({ member, group: a.label })))
 }
@@ -118,12 +120,18 @@ export type MemberScore = {
 export function computeScores(data: AppData, opts: { from: string; to: string; branchId?: string | null; today: string }): MemberScore[] {
   // Only what has already happened counts; future assignments are neither credit nor "chưa điểm danh"
   const to = opts.to < opts.today ? opts.to : opts.today
-  const schedules = data.schedules.filter(s => s.date >= opts.from && s.date <= to && s.status !== 'CANCELLED' && (!opts.branchId || s.branchId === opts.branchId))
+  const schedules = data.schedules.filter(s => s.date >= opts.from && s.date <= to && s.status !== 'CANCELLED')
   const byId = new Map(schedules.map(s => [s.id, s]))
   const rows = data.attendance.filter(a => byId.has(a.scheduleId))
-  const members = data.members.filter(m => m.active && (!opts.branchId || m.branchId === opts.branchId))
+  // Branch and class are those of the school year: a task is matched with the class of its own day, and a person is
+  // listed under the last class they had in the period. Someone who changed branch meanwhile keeps all their points.
+  const views = new Map<number, Map<string, Member>>()
+  const inYear = (year: number) => { let v = views.get(year); if (!v) views.set(year, v = new Map(membersInYear(data, year, opts.today).map(m => [m.id, m]))); return v }
+  const lastYear = schoolYearOf(to), firstYear = schoolYearOf(opts.from)
+  const inPeriod = (id: string) => { for (let y = lastYear; y >= firstYear; y--) { const m = inYear(y).get(id); if (m) return m } return undefined }
+  const members = allMembers(data).map(m => ({ member: inPeriod(m.id) ?? m, listed: !!inPeriod(m.id)?.active })).filter(x => !opts.branchId || x.member.branchId === opts.branchId)
 
-  const scores = members.map<MemberScore>(member => {
+  const scores = members.map<MemberScore & { listed: boolean }>(({ member, listed }) => {
     const sessions: Session[] = []
     for (const s of schedules) {
       const row = rows.find(r => r.scheduleId === s.id && r.memberId === member.id && !r.isSubstitute)
@@ -135,10 +143,11 @@ export function computeScores(data: AppData, opts: { from: string; to: string; b
       if (row) { sessions.push({ schedule: s, status: row.status, isSubstitute: false, points: POINTS[row.status] }); continue }
       // Class / whole-branch tasks count per person, but only once marked: an unmarked branch activity
       // would otherwise show as "chưa điểm danh" for everyone. Older class-level marks apply to each member.
-      const inClass = s.assignees.some(a => a.type === 'CLASS' && a.classId && a.classId === member.classId)
-      const inBranch = !s.assignees.length && s.branchId === member.branchId
+      const then = inYear(schoolYearOf(s.date)).get(member.id)
+      const inClass = !!then?.active && s.assignees.some(a => a.type === 'CLASS' && a.classId && a.classId === then.classId)
+      const inBranch = !s.assignees.length && !!then?.active && s.branchId === then.branchId
       if (!inClass && !inBranch) continue
-      const groupRow = inClass ? rows.find(r => r.scheduleId === s.id && r.classId === member.classId && !r.isSubstitute) : undefined
+      const groupRow = inClass ? rows.find(r => r.scheduleId === s.id && r.classId === then!.classId && !r.isSubstitute) : undefined
       if (groupRow) sessions.push({ schedule: s, status: groupRow.status, isSubstitute: false, points: POINTS[groupRow.status] })
     }
     for (const r of rows) {
@@ -154,7 +163,7 @@ export function computeScores(data: AppData, opts: { from: string; to: string; b
       const event=orgEvents.get(mark.eventId)
       if (!event||event.kind!== 'WORK') continue
       if (event.date<opts.from||event.date>to) continue
-      const isHelper=!!event.branchId&&mark.branchId!==event.branchId
+      const isHelper=!eventIncludesBranch(event,mark.branchId)
       if (isHelper&&(mark.status==='EXCUSED'||mark.status==='ABSENT')) continue
       const st: AttendanceStatus=mark.status
       const points=isHelper
@@ -176,11 +185,12 @@ export function computeScores(data: AppData, opts: { from: string; to: string; b
     if (present >= 5 && late === 0) badges.push('⏱️ Luôn đúng giờ')
     if (substitutes >= 2) badges.push('🤝 Hay làm thay')
     return {
-      member, sessions, present, late, excused, absent, marked, substitutes, badges,
+      listed, member, sessions, present, late, excused, absent, marked, substitutes, badges,
       assigned: own.length, unmarked: own.length - marked,
       points: sessions.reduce((t, x) => t + x.points, 0),
       rate: marked ? (present + late) / marked : null,
     }
   })
-  return scores.sort((a, b) => b.points - a.points || (b.rate ?? -1) - (a.rate ?? -1) || a.member.fullName.localeCompare(b.member.fullName, 'vi'))
+  // People who left are only listed for a period they took part in
+  return scores.filter(s => s.listed || s.sessions.length).map(({ listed: _, ...s }) => s).sort((a, b) => b.points - a.points || (b.rate ?? -1) - (a.rate ?? -1) || a.member.fullName.localeCompare(b.member.fullName, 'vi'))
 }

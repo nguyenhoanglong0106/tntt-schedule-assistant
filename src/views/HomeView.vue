@@ -12,9 +12,10 @@ import { latestUnseenMeeting } from '@/services/meetingService'
 import { breakfastGlance } from '@/services/breakfastService'
 import { monthWorkMisses } from '@/services/eventService'
 import { absenceWarnings, ABSENCE_LIMIT } from '@/utils/eventReport'
+import { eventsToMark } from '@/utils/eventTodo'
 import { deadlineDay, isOpen, upcomingBreakfast } from '@/utils/breakfast'
 
-const router=useRouter();const {state,refresh,readOnly}=useApp()
+const router=useRouter();const {state,refresh,readOnly,isSuper}=useApp()
 const today=todayISO();const selectedDate=ref(today);const monthCursor=ref(today)
 // New meeting documents nobody here has opened yet; quietly skipped offline
 const newMeeting=ref<{id:string;title:string}|null>(null)
@@ -41,6 +42,9 @@ function readingBranchOf(d:string){return state.data&&isReadingDay(d)?readingBra
 const selectedSchedules=computed(()=>state.data?.schedules.filter(s=>s.date===selectedDate.value&&(!readOnly.value||s.branchId===state.profile?.branchId)).sort((a,b)=>(a.startTime||'99:99').localeCompare(b.startTime||'99:99'))??[])
 function branchOf(s:Schedule){return state.data?.branches.find(b=>b.id===s.branchId)}
 const toMark=computed(()=>state.data&&state.profile?pendingAttendance(state.data,state.profile,today,0).length:0)
+// Ban điều hành: công tác already started (last 30 days) that nobody has marked
+const workTodo=computed(()=>isSuper.value?eventsToMark(state.data?.orgEvents??[],state.data?.orgMarks??[]).filter(e=>e.kind==='WORK'):[])
+const openWork=()=>router.push(workTodo.value.length===1?`/attendance?tab=cong-tac&open=${workTodo.value[0].id}`:'/reminders')
 // Leaders: self check-ins waiting for review. Thư ký (members): today's sessions open for check-in
 const toReview=computed(()=>state.data&&state.profile?pendingCheckins(state.data,state.profile).reduce((n,x)=>n+x.checkins.length,0):0)
 const canCheckIn=computed(()=>!!state.data&&readOnly.value&&state.data.schedules.some(s=>s.branchId===state.profile?.branchId&&hasPeople(s,state.data!)&&checkinWindow(s,state.data!,today)==='open'))
@@ -52,6 +56,7 @@ const canCheckIn=computed(()=>!!state.data&&readOnly.value&&state.data.schedules
 <button v-if="absentees" class="mark-banner absent" @click="router.push('/attendance?tab=cong-tac')"><span>⚠️ <b>{{absentees}}</b> người đã nghỉ công tác từ {{ABSENCE_LIMIT}} lần trong tháng {{Number(today.slice(5,7))}}</span><span class="go">Xem ›</span></button>
 <button v-if="toReview" class="mark-banner checkin" @click="router.push('/attendance/schedules')"><span>🙋 Có <b>{{toReview}}</b> lượt tự check-in chờ duyệt</span><span class="go">Duyệt ›</span></button>
 <button v-if="toMark" class="mark-banner" @click="router.push('/attendance/schedules')"><span>📋 Có <b>{{toMark}}</b> công việc hôm nay chưa điểm danh</span><span class="go">Điểm danh ›</span></button>
+<button v-if="workTodo.length" class="mark-banner" @click="openWork"><span v-if="workTodo.length===1">🛠️ Chưa điểm danh {{workTodo[0].date===today?'hôm nay':`${workTodo[0].date.slice(8,10)}/${workTodo[0].date.slice(5,7)}`}}: <b>{{workTodo[0].title}}</b></span><span v-else>🛠️ Có <b>{{workTodo.length}}</b> buổi công tác chưa điểm danh</span><span class="go">Điểm danh ›</span></button>
 <template v-if="!readOnly"><h2 class="tight">Cần xử lý</h2><div v-if="needsAttention" class="warning">⚠️ Còn {{needsAttention}} ngày đọc sách chưa có người phụ trách trong tuần này.</div><div v-else class="surface">✅ Phân công đọc sách tuần này đã đầy đủ.</div></template>
 <section class="surface month-card">
 <div class="month-head"><button class="icon-btn" @click="monthCursor=addMonths(monthCursor,-1)">‹</button><strong>{{monthLabel(monthCursor)}}</strong><button class="icon-btn" @click="monthCursor=addMonths(monthCursor,1)">›</button></div>

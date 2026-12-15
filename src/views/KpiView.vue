@@ -6,6 +6,7 @@ import { useApp } from '@/composables/useApp'
 import { addDays, addMonths, monthLabel, startOfWeek, todayISO } from '@/utils/date'
 import { computeScores, PERIODS, periodRange, POINTS, STATUS_META, SUBSTITUTE_POINTS, WORK_HELPER_POINTS, type Period } from '@/utils/kpi'
 import { homeBranch } from '@/utils/roles'
+import { allClasses } from '@/utils/schoolYear'
 // Shown alone, or as a tab of a hub page (📋 Điểm danh / 📊 Thống kê & báo cáo) that has its own heading
 const props=withDefaults(defineProps<{embedded?:boolean}>(),{embedded:false})
 const router=useRouter();const {state,refresh,isSuper}=useApp();const today=todayISO()
@@ -35,7 +36,7 @@ const podium=computed(()=>active.value.filter(s=>s.points>0).slice(0,3))
 const unmarkedTotal=computed(()=>active.value.reduce((t,s)=>t+s.unmarked,0))
 const maxPoints=computed(()=>Math.max(1,...active.value.map(s=>s.points)))
 const branchName=(id:string)=>state.data?.branches.find(b=>b.id===id)?.name??''
-const className=(id?:string|null)=>state.data?.classes.find(c=>c.id===id)?.name??''
+const className=(id?:string|null)=>state.data?allClasses(state.data).find(c=>c.id===id)?.name??'':''
 const MEDALS=['🥇','🥈','🥉']
 const pct=(r:number|null)=>r===null?'—':`${Math.round(r*100)}%`
 const dm=(iso:string)=>`${iso.slice(8,10)}/${iso.slice(5,7)}`

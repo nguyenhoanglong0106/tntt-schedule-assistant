@@ -7,6 +7,7 @@ import type { AppData, Attendance, AttendanceStatus, Schedule } from '@/types'
 import { groupMembersOf, isGroupTask, POINTS, STATUS_META, SUBSTITUTE_POINTS, timeOf, vnTime } from '@/utils/kpi'
 import { describeChange, groupHistory, historyTime, type HistorySave } from '@/utils/attendanceHistory'
 import { normalizeVi } from '@/utils/normalize'
+import { allMembers } from '@/utils/schoolYear'
 const props=defineProps<{schedule:Schedule;data:AppData}>()
 const emit=defineEmits<{close:[];saved:[]}>()
 const STATUSES:AttendanceStatus[]=['PRESENT','LATE','EXCUSED','ABSENT']
@@ -57,7 +58,7 @@ const checkedRows=list.filter(r=>checkedAt(r.memberId)).length
 function onlyCheckedIn(){rows.value.forEach(r=>{if(!r.isClass)r.status=checkedAt(r.memberId)?'PRESENT':'ABSENT'})}
 const pick=ref('')
 const branch=computed(()=>props.data.branches.find(b=>b.id===props.schedule.branchId))
-const nameOf=(id:string)=>props.data.members.find(m=>m.id===id)?.fullName??'Chưa rõ'
+const nameOf=(id:string)=>allMembers(props.data).find(m=>m.id===id)?.fullName??'Chưa rõ'
 // Substitutes come from the same branch and are not already on the list
 const candidates=computed(()=>props.data.members.filter(m=>m.active&&m.branchId===props.schedule.branchId&&!rows.value.some(r=>r.memberId===m.id)&&!subs.value.some(s=>s.memberId===m.id)))
 const absentCount=computed(()=>rows.value.filter(r=>r.status==='EXCUSED'||r.status==='ABSENT').length)

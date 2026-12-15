@@ -59,7 +59,7 @@ describe('class / whole-branch attendance', () => {
       ...base,
       schedules: [],
       attendance: [],
-      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchId: 'b2' }],
+      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchIds: ['b2'] }],
       orgMarks: [{ eventId: 'w1', memberId: 'm1', memberName: 'An', branchId: 'b1', status: 'PRESENT' }],
     }
     const score=pointsOf(data, 'm1')
@@ -73,7 +73,7 @@ describe('class / whole-branch attendance', () => {
       ...base,
       schedules: [],
       attendance: [],
-      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchId: 'b1' }],
+      orgEvents: [{ id: 'w1', kind: 'WORK', title: 'Dọn vệ sinh', date: '2026-10-06', notes: null, createdAt: '', branchIds: ['b1'] }],
       orgMarks: [
         { eventId: 'w1', memberId: 'm1', memberName: 'An', branchId: 'b1', status: 'PRESENT' },
         { eventId: 'w1', memberId: 'm2', memberName: 'Bình', branchId: 'b1', status: 'ABSENT' },

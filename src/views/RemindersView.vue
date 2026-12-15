@@ -11,6 +11,7 @@ import { useApp } from '@/composables/useApp'
 import { deleteNotification, deleteReadNotifications, markNotificationRead } from '@/services/dataService'
 import { addDays, formatDate, todayISO } from '@/utils/date'
 import { eventIncludesBranch, eventScopeLabel } from '@/utils/eventScope'
+import { eventsToMark } from '@/utils/eventTodo'
 import type { EventMark, OrgEvent, Schedule } from '@/types'
 import { registerPushSubscription, unregisterPushSubscription } from '@/utils/pushNotifications'
 import { isSupabaseConfigured } from '@/lib/supabase'
@@ -59,23 +60,14 @@ const pushStatus=computed(()=>pushBusy.value
 // Thư ký ngành follows its own branch; Vệ sinh is a công tác of the Đoàn now, listed with the công tác below
 const upcoming=computed(()=>state.data?.schedules.filter(s=>s.date>=todayISO()&&s.status!=='COMPLETED'&&s.status!=='CANCELLED'&&!isRetiredTask(s.taskCode)&&(!readOnly.value||s.branchId===state.profile?.branchId)).sort((a,b)=>(a.date+(timeOf(a)??'99:99')).localeCompare(b.date+(timeOf(b)??'99:99'))).slice(0,30)??[])
 // The Đoàn's công tác and meetings of the next two weeks, shown on their day with the schedules
-const upcomingEvents=computed(()=>orgEvents.value.filter(e=>isSuper.value||e.kind==='MEETING').filter(e=>e.date>=todayISO()&&e.date<=addDays(todayISO(),14)&&(!readOnly.value||!e.branchId||e.branchId===state.profile?.branchId)))
+const upcomingEvents=computed(()=>orgEvents.value.filter(e=>isSuper.value||e.kind==='MEETING').filter(e=>e.date>=todayISO()&&e.date<=addDays(todayISO(),14)&&(!readOnly.value||eventIncludesBranch(e,state.profile?.branchId))))
 // Group by day so the date is shown once as a heading
 const upcomingByDay=computed(()=>{
   const dates=[...new Set([...upcoming.value.map(s=>s.date),...upcomingEvents.value.map(e=>e.date)])].sort()
   return dates.map(date=>({date,items:upcoming.value.filter(s=>s.date===date),events:upcomingEvents.value.filter(e=>e.date===date)}))
 })
-// Công tác / meetings of the last 30 days not marked yet: by anyone (Ban điều hành), or for my branch (a branch leader)
-const eventTodo=computed(()=>{
-  const p=state.profile;if(!p||readOnly.value)return[]
-  const mine=p.role==='SUPER_ADMIN'?null:p.branchId
-  return orgEvents.value
-    .filter(e=>isSuper.value)
-    .filter(e=>e.date<=todayISO()&&e.date>=addDays(todayISO(),-30))
-    .filter(e=>!mine||eventIncludesBranch(e,mine))
-    .filter(e=>{const own=orgMarks.value.filter(m=>m.eventId===e.id);return mine?!own.some(m=>m.branchId===mine):!own.length})
-    .sort((a,b)=>b.date.localeCompare(a.date))
-})
+// Công tác / meetings nobody has marked yet (Ban điều hành marks them)
+const eventTodo=computed(()=>isSuper.value?eventsToMark(orgEvents.value,orgMarks.value):[])
 const openEvent=(e:OrgEvent)=>router.push(`/attendance?tab=${e.kind==='MEETING'?'hop':'cong-tac'}&open=${e.id}`)
 const eventWhen=(e:OrgEvent)=>e.date===todayISO()?'Hôm nay':formatDate(e.date)
 const eventScope=(e:OrgEvent)=>eventScopeLabel(e,state.data?.branches??[])

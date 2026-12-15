@@ -7,6 +7,8 @@
 .sheet-overlay .sheet,.sheet-overlay .editor{max-height:min(720px,calc(100% - 24px));border-radius:22px}
 .sheet-overlay .editor{margin:auto}
 .kb-open .sheet-overlay{padding:8px 10px}
+/* Swiped like the page itself, so no scrollbar taking up width */
+.sheet-overlay *{scrollbar-width:none;-ms-overflow-style:none}.sheet-overlay *::-webkit-scrollbar{display:none}
 
 /* Simple white and red background (the Đoàn's colours): white with a soft red tint from the top. Cards stay white. */
 .app-shell::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(50rem 20rem at 50% -10%,rgba(220,38,38,.13),transparent 70%),linear-gradient(180deg,#ffffff 0,#fff7f7 100%)}

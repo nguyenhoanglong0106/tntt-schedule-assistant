@@ -1,6 +1,7 @@
 import type { AppData, Schedule, ScheduleStatus } from '@/types'
 import { todayISO } from './date'
 import { computeScores, STATUS_META } from './kpi'
+import { allClasses, allMembers } from './schoolYear'
 
 const ORG = 'Đoàn TNTT Đaminh Savio – Giáo xứ Bắc Thần'
 const STATUS: Record<ScheduleStatus, string> = {
@@ -56,7 +57,7 @@ export async function exportYearExcel(data: AppData, year: string) {
     return scores.map((s, i) => [
       { ...NUM, value: i + 1, ...(i < 3 && s.points > 0 ? { fontWeight: 'bold' as const, backgroundColor: ['#FDE68A', '#E2E8F0', '#FED7AA'][i] } : {}) },
       { value: s.member.fullName, ...CELL, fontWeight: 'bold' as const }, { value: b.name, ...CELL },
-      { value: data.classes.find(c => c.id === s.member.classId)?.name ?? '', ...CELL },
+      { value: allClasses(data).find(c => c.id === s.member.classId)?.name ?? '', ...CELL },
       { ...NUM, value: s.assigned }, { ...NUM, value: s.present }, { ...NUM, value: s.late }, { ...NUM, value: s.excused }, { ...NUM, value: s.absent },
       { ...NUM, value: s.substitutes }, { ...NUM, value: s.unmarked },
       s.rate === null ? { value: '—', ...CELL, align: 'center' as const } : { ...NUM, value: s.rate, format: '0%' },
@@ -75,7 +76,7 @@ export async function exportYearExcel(data: AppData, year: string) {
   const marks = data.attendance.filter(a => byId.has(a.scheduleId))
     .map(a => ({ a, s: byId.get(a.scheduleId)! }))
     .sort((x, y) => x.s.date.localeCompare(y.s.date) || timeOf(x.s).localeCompare(timeOf(y.s)))
-  const who = (a: typeof marks[number]['a']) => a.memberId ? data.members.find(m => m.id === a.memberId)?.fullName ?? '' : `Lớp ${data.classes.find(c => c.id === a.classId)?.name ?? ''}`
+  const who = (a: typeof marks[number]['a']) => a.memberId ? allMembers(data).find(m => m.id === a.memberId)?.fullName ?? '' : `Lớp ${allClasses(data).find(c => c.id === a.classId)?.name ?? ''}`
   const sheet3 = [
     title(`ĐIỂM DANH – NĂM ${year}`, 7),
     head(['Ngày', 'Giờ', 'Công việc', 'Ngành', 'Người', 'Điểm danh', 'Làm thay']),

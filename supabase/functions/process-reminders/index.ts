@@ -2,6 +2,7 @@ import { corsHeaders, json } from '../_shared/cors.ts'
 import { serviceClient } from '../_shared/clients.ts'
 import { makePusher } from '../_shared/push.ts'
 import { addDaysISO, ddmm, rankDishes } from '../_shared/breakfast.ts'
+import { workReminderStage } from '../_shared/workReminder.ts'
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -101,6 +102,36 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Công tác nobody has marked: remind Ban điều hành 30 minutes after it starts, and once more the next morning
+    let workReminded = 0
+    const { data: works, error: we } = await db.from('org_events')
+      .select('id,title,event_date,start_time,branch_ids,attendance_reminded,org_event_attendance(member_id)')
+      .eq('kind', 'WORK').gte('event_date', yesterday).lte('event_date', today)
+      .limit(1, { referencedTable: 'org_event_attendance' })
+    if (we) throw we
+    const dueWorks = (works ?? []).map((e: any) => ({ e, stage: workReminderStage(e, now) }))
+      .filter(({ e, stage }) => stage > e.attendance_reminded && !e.org_event_attendance?.length)
+    if (dueWorks.length) {
+      const [{ data: supers }, { data: branches }] = await Promise.all([
+        db.from('profiles').select('id').eq('role', 'SUPER_ADMIN'),
+        db.from('branches').select('id,name').order('rotation_index'),
+      ])
+      for (const { e, stage } of dueWorks) {
+        // Claim it first, so overlapping cron runs cannot send twice
+        const { data: claimed } = await db.from('org_events').update({ attendance_reminded: stage }).eq('id', e.id).lt('attendance_reminded', stage).select('id')
+        if (!claimed?.length) continue
+        const scope = e.branch_ids?.length ? (branches ?? []).filter((b: any) => e.branch_ids.includes(b.id)).map((b: any) => b.name).join(', ') : 'Cả Đoàn'
+        const when = [e.start_time?.slice(0, 5), e.event_date === today ? 'hôm nay' : `ngày ${ddmm(e.event_date)}`].filter(Boolean).join(' ')
+        const title = '🛠️ Nhớ điểm danh công tác'
+        const body = `${e.title} (${scope}) – ${when} chưa được điểm danh. Bấm để điểm danh.`
+        for (const p of supers ?? []) {
+          await db.from('notifications').insert({ user_id: p.id, title, body })
+          await pushToUser(p.id, { title, body, url: `/attendance?tab=cong-tac&open=${e.id}` })
+        }
+        workReminded++
+      }
+    }
+
     // "Báo cáo tháng": from 08:00 on the 1st, tell Ban điều hành once that last month's report is ready
     let monthReports = 0
     const vnNow = new Date(now + 7 * 3600_000)
@@ -186,7 +217,7 @@ Deno.serve(async (req) => {
     }
 
     if (stats.errors.length) console.error('[process-reminders] push errors', stats.errors)
-    return json({ ok: true, delivered, attendance_reminded: attendanceReminded, month_reports: monthReports, breakfast_reminded: breakfastReminded, breakfast_results: breakfastResults, sent: stats.sent, failed: stats.failed, push_configured: stats.configured, errors: stats.errors.slice(0, 5) })
+    return json({ ok: true, delivered, attendance_reminded: attendanceReminded, work_reminded: workReminded, month_reports: monthReports, breakfast_reminded: breakfastReminded, breakfast_results: breakfastResults, sent: stats.sent, failed: stats.failed, push_configured: stats.configured, errors: stats.errors.slice(0, 5) })
   } catch (e: any) {
     console.error('[process-reminders]', e)
     return json({ error: e?.message ?? 'Reminder error' }, 500)

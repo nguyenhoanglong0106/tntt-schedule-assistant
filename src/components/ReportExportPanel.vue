@@ -5,6 +5,7 @@ import { useApp } from '@/composables/useApp'
 import { addDays, addMonths, formatShortDate, monthLabel, startOfWeek, todayISO, weekdayLabel, weekLabel } from '@/utils/date'
 import { exportYearExcel, exportYears } from '@/utils/exportExcel'
 import { computeScores, STATUS_META } from '@/utils/kpi'
+import { allClasses, allMembers } from '@/utils/schoolYear'
 // The one place to export Excel: phân công & siêng năng of a year, or công tác / họp attendance of any period
 const {state,readOnly,isSuper}=useApp()
 type Kind='SCHEDULE'|'WORK'|'MEETING'
@@ -46,7 +47,7 @@ const attendancePreview=computed(()=>{
   const scheduleIds=new Set(schedulesPreview.value.map(s=>s.id))
   return state.data.attendance.filter(mark=>scheduleIds.has(mark.scheduleId)).map(mark=>{
     const schedule=schedulesPreview.value.find(s=>s.id===mark.scheduleId)!
-    const name=mark.memberId?state.data!.members.find(m=>m.id===mark.memberId)?.fullName??'Chưa rõ':mark.classId?`Lớp ${state.data!.classes.find(c=>c.id===mark.classId)?.name??''}`:'Chưa rõ'
+    const name=mark.memberId?allMembers(state.data!).find(m=>m.id===mark.memberId)?.fullName??'Chưa rõ':mark.classId?`Lớp ${allClasses(state.data!).find(c=>c.id===mark.classId)?.name??''}`:'Chưa rõ'
     return {mark,schedule,name}
   }).sort((a,b)=>a.schedule.date.localeCompare(b.schedule.date)||(a.schedule.startTime??'').localeCompare(b.schedule.startTime??'')||a.name.localeCompare(b.name,'vi'))
 })

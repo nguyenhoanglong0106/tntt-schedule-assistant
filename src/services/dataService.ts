@@ -2,9 +2,11 @@ import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import { makeDemoData } from '@/services/demoData'
 import { forgetCheckin, rememberCheckin, UNDO_MINUTES, undoTokenFor } from '@/services/myCheckins'
-import type { AppData, Attendance, AttendanceStatus, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
+import type { AppData, Attendance, AttendanceStatus, Enrollment, Member, PendingAction, Profile, ReadingRotationConfig, Schedule } from '@/types'
 import { normalizeVi } from '@/utils/normalize'
 import { isRetiredTask } from '@/utils/kpi'
+import { schoolYearOf } from '@/utils/schoolYear'
+import { todayISO } from '@/utils/date'
 import { listEvents } from '@/services/eventService'
 
 const DEMO_KEY = 'tntt-demo-data-v1'
@@ -14,10 +16,31 @@ const DEMO_PENDING_KEY = 'tntt-demo-pending-v1'
 function readDemo(): AppData {
   const raw = localStorage.getItem(DEMO_KEY)
   // Older demo data predates attendance / self check-in
-  if (raw) { const d = JSON.parse(raw); d.attendance ??= []; d.checkins ??= []; return d }
+  if (raw) { const d = JSON.parse(raw); d.attendance ??= []; d.checkins ??= []; d.enrollments ??= demoYears(d); return d }
   const seed = makeDemoData()
+  seed.enrollments = demoYears(seed)
   localStorage.setItem(DEMO_KEY, JSON.stringify(seed))
   return seed
+}
+const demoYears = (d: AppData): Enrollment[] => d.members.map(m => demoYear(m, schoolYearOf(todayISO())))
+const demoYear = (m: Member, year: number): Enrollment => ({ memberId: m.id, year, branchId: m.branchId, classId: m.classId ?? null, active: m.active })
+/** What the members_record_year trigger does on the server: the person's current class belongs to the current school year */
+function recordDemoYear(d: AppData, m: Member, year?: number) {
+  const rows = d.enrollments ??= []
+  const y = year ?? Math.max(schoolYearOf(todayISO()), ...rows.filter(e => e.memberId === m.id).map(e => e.year))
+  d.enrollments = [...rows.filter(e => e.memberId !== m.id || e.year !== y), demoYear(m, y)]
+}
+/** Former members and classes are kept apart so nothing new is ever offered to them */
+const splitFormer = (d: AppData): AppData => ({ ...d, members: d.members.filter(m => m.active), formerMembers: d.members.filter(m => !m.active) })
+/** A request returns at most 1000 rows; after a few years the history is longer than that, so read it page by page */
+async function allRows(query: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>): Promise<{ data: any[]; error: any }> {
+  const PAGE = 1000, out: any[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await query(from, from + PAGE - 1)
+    if (error) return { data: out, error }
+    out.push(...(data ?? []))
+    if (!data || data.length < PAGE) return { data: out, error: null }
+  }
 }
 function writeDemo(data: AppData) { localStorage.setItem(DEMO_KEY, JSON.stringify(data)) }
 
@@ -50,21 +73,22 @@ export async function loadAppData(): Promise<AppData> {
   if (!isSupabaseConfigured || !supabase) {
     const data=readDemo()
     const org=await listEvents()
-    return {...data,orgEvents:org.events,orgMarks:org.marks}
+    return {...splitFormer(data),orgEvents:org.events,orgMarks:org.marks}
   }
-  const [branchesR, tasksR, membersR, classesR, schedulesR, rotationR, assigneesR, remindersR, notificationsR, taskTimesR, attendanceR, checkinsR] = await Promise.all([
+  const [branchesR, tasksR, membersR, classesR, schedulesR, rotationR, assigneesR, remindersR, notificationsR, taskTimesR, attendanceR, checkinsR, yearsR] = await Promise.all([
     supabase.from('branches').select('id,code,name,color_hex,rotation_index').order('rotation_index'),
     supabase.from('task_types').select('id,code,name,icon').eq('active', true).order('sort_order'),
-    supabase.from('members').select('id,branch_id,class_id,full_name,active').eq('active', true).order('full_name'),
-    supabase.from('classes').select('id,branch_id,name').eq('active', true).order('name'),
-    supabase.from('schedules').select('id,task_type_id,branch_id,scheduled_date,start_time,status,notes,created_by,completed_at,completed_by,task_types(code,name,icon)').order('scheduled_date'),
+    allRows((a,b)=>supabase!.from('members').select('id,branch_id,class_id,full_name,active').order('full_name').order('id').range(a,b)),
+    supabase.from('classes').select('id,branch_id,name,active').order('name'),
+    allRows((a,b)=>supabase!.from('schedules').select('id,task_type_id,branch_id,scheduled_date,start_time,status,notes,created_by,completed_at,completed_by,task_types(code,name,icon)').order('scheduled_date').order('id').range(a,b)),
     supabase.from('reading_rotation_config').select('start_date,start_branch_id').eq('singleton_key', 1).maybeSingle(),
-    supabase.from('assignment_assignees').select('id,schedule_id,assignee_type,member_id,class_id,members(full_name),classes(name)'),
-    supabase.from('reminders').select('schedule_id,offset_minutes'),
+    allRows((a,b)=>supabase!.from('assignment_assignees').select('id,schedule_id,assignee_type,member_id,class_id,members(full_name),classes(name)').order('id').range(a,b)),
+    allRows((a,b)=>supabase!.from('reminders').select('schedule_id,offset_minutes').order('id').range(a,b)),
     supabase.from('notifications').select('id,schedule_id,title,body,read_at,created_at').order('created_at',{ascending:false}).limit(50),
     supabase.from('task_type_branch_times').select('task_type_id,branch_id,start_time,fixed_day_of_week'),
-    supabase.from('attendance').select('schedule_id,member_id,class_id,status,is_substitute'),
+    allRows((a,b)=>supabase!.from('attendance').select('schedule_id,member_id,class_id,status,is_substitute').order('id').range(a,b)),
     supabase.from('attendance_checkins').select('id,schedule_id,member_id,checked_in_at').order('checked_in_at'),
+    allRows((a,b)=>supabase!.from('member_years').select('member_id,school_year,branch_id,class_id,active').order('school_year').order('member_id').range(a,b)),
   ])
   for (const r of [branchesR,tasksR,membersR,classesR,schedulesR,rotationR,assigneesR,remindersR,notificationsR,taskTimesR]) if (r.error) throw r.error
   // Attendance is optional: until its migration runs the table is missing (PGRST205) and the rest of the app must still load
@@ -72,14 +96,22 @@ export async function loadAppData(): Promise<AppData> {
   if (attendanceR.error) console.warn('[loadAppData] attendance table missing – run the attendance migration')
   // Same for self check-in until its migration runs
   if (checkinsR.error && checkinsR.error.code !== 'PGRST205') throw checkinsR.error
+  // And for the yearly classes
+  if (yearsR.error && yearsR.error.code !== 'PGRST205') throw yearsR.error
   const org=await listEvents()
   const assignees = assigneesR.data ?? []
   const reminders = remindersR.data ?? []
+  const members = (membersR.data??[]).map((x:any)=>({id:x.id,branchId:x.branch_id,classId:x.class_id,fullName:x.full_name,active:x.active}))
+  const classRows = (classesR.data??[]) as any[]
+  const toClass = (x:any)=>({id:x.id,branchId:x.branch_id,name:x.name})
   return {
     branches:(branchesR.data??[]).map((x:any)=>({id:x.id,code:x.code,name:x.name,colorHex:x.color_hex,rotationIndex:x.rotation_index})),
     taskTypes:(tasksR.data??[]).map((x:any)=>({id:x.id,code:x.code,name:x.name,icon:x.icon})),
-    members:(membersR.data??[]).map((x:any)=>({id:x.id,branchId:x.branch_id,classId:x.class_id,fullName:x.full_name,active:x.active})),
-    classes:(classesR.data??[]).map((x:any)=>({id:x.id,branchId:x.branch_id,name:x.name})),
+    members:members.filter(m=>m.active),
+    formerMembers:members.filter(m=>!m.active),
+    classes:classRows.filter(x=>x.active).map(toClass),
+    formerClasses:classRows.filter(x=>!x.active).map(toClass),
+    enrollments:(yearsR.data??[]).map((x:any)=>({memberId:x.member_id,year:x.school_year,branchId:x.branch_id,classId:x.class_id,active:x.active})),
     schedules:(schedulesR.data??[]).map((x:any)=>({
       id:x.id,taskTypeId:x.task_type_id,taskCode:x.task_types.code,taskName:x.task_types.name,taskIcon:x.task_types.icon,branchId:x.branch_id,date:x.scheduled_date,
       startTime:x.start_time?.slice(0,5)??null,status:x.status,notes:x.notes,createdBy:x.created_by,
@@ -171,21 +203,25 @@ export async function getPendingAction(id:string):Promise<PendingAction|null>{
 export function resetDemo(){ localStorage.removeItem(DEMO_KEY); localStorage.removeItem(DEMO_PENDING_KEY) }
 
 export async function createMember(branchId:string,classId:string|null,fullName:string):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.members.push({id:crypto.randomUUID(),branchId,classId,fullName,active:true});writeDemo(d);return}
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();const m={id:crypto.randomUUID(),branchId,classId,fullName,active:true};d.members.push(m);recordDemoYear(d,m);writeDemo(d);return}
   const {error}=await supabase.from('members').insert({branch_id:branchId,class_id:classId||null,full_name:fullName,active:true});if(error)throw error
 }
 export async function createClass(branchId:string,name:string):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.classes.push({id:crypto.randomUUID(),branchId,name});writeDemo(d);return}
-  const {error}=await supabase.from('classes').insert({branch_id:branchId,name,active:true});if(error)throw error
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();const old=(d.formerClasses??[]).find(c=>c.branchId===branchId&&c.name===name);d.formerClasses=(d.formerClasses??[]).filter(c=>c!==old);d.classes.push(old??{id:crypto.randomUUID(),branchId,name});writeDemo(d);return}
+  // A class dropped in an earlier year comes back under its own name instead of clashing with it
+  const {error}=await supabase.from('classes').upsert({branch_id:branchId,name,active:true},{onConflict:'branch_id,name'});if(error)throw error
 }
 export async function findOrCreateMemberByName(branchId:string,fullName:string):Promise<{id:string;fullName:string}>{
   if(!isSupabaseConfigured||!supabase){
     const d=readDemo();let m=d.members.find(x=>x.branchId===branchId&&normalizeVi(x.fullName)===normalizeVi(fullName))
-    if(!m){m={id:crypto.randomUUID(),branchId,classId:null,fullName,active:true};d.members.push(m);writeDemo(d)}
+    if(!m){m={id:crypto.randomUUID(),branchId,classId:null,fullName,active:true};d.members.push(m);recordDemoYear(d,m);writeDemo(d)}
+    else if(!m.active){m.active=true;recordDemoYear(d,m);writeDemo(d)}
     return {id:m.id,fullName:m.fullName}
   }
-  const {data:existing,error:se}=await supabase.from('members').select('id,full_name').eq('branch_id',branchId).ilike('full_name',fullName).maybeSingle()
+  // Someone still here comes before a namesake who left
+  const {data:existing,error:se}=await supabase.from('members').select('id,full_name,active').eq('branch_id',branchId).ilike('full_name',fullName).order('active',{ascending:false}).limit(1).maybeSingle()
   if(se)throw se
+  if(existing&&!existing.active)await restoreMember(existing.id)
   if(existing)return {id:existing.id,fullName:existing.full_name}
   const {data:created,error:ie}=await supabase.from('members').insert({branch_id:branchId,class_id:null,full_name:fullName,active:true}).select('id,full_name').single()
   if(ie)throw ie
@@ -193,7 +229,7 @@ export async function findOrCreateMemberByName(branchId:string,fullName:string):
 }
 export type MemberDetails = { fullName:string; classId:string|null }
 export async function updateMember(id:string,m:MemberDetails):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();const x=d.members.find(y=>y.id===id);if(x)Object.assign(x,m);writeDemo(d);return}
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();const x=d.members.find(y=>y.id===id);if(x){Object.assign(x,m);recordDemoYear(d,x)}writeDemo(d);return}
   const {error}=await supabase.from('members').update({full_name:m.fullName,class_id:m.classId}).eq('id',id);if(error)throw error
 }
 /** One person's mark in a save. `changed`: the leader changed it from what the list showed (unset counts as changed) */
@@ -263,11 +299,34 @@ export async function deleteCheckin(id:string):Promise<void>{
   if(!data?.length)throw new Error('Không xóa được lượt check-in này (có thể đã được duyệt hoặc bạn không có quyền). Hãy tải lại trang.')
 }
 export async function deactivateMember(id:string):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();const m=d.members.find(x=>x.id===id);if(m)m.active=false;writeDemo(d);return}
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();const m=d.members.find(x=>x.id===id);if(m){m.active=false;recordDemoYear(d,m)}writeDemo(d);return}
   const {error}=await supabase.from('members').update({active:false}).eq('id',id);if(error)throw error
 }
+/** Someone who left comes back as the same person, with everything they did before */
+export async function restoreMember(id:string,classId?:string|null):Promise<void>{
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();const m=d.members.find(x=>x.id===id);if(m){m.active=true;if(classId!==undefined)m.classId=classId;recordDemoYear(d,m)}writeDemo(d);return}
+  const {error}=await supabase.from('members').update({active:true,...(classId!==undefined?{class_id:classId}:{})}).eq('id',id);if(error)throw error
+}
+export type YearRow={id:string|null;fullName:string;branchId:string;className:string|null}
+/** The yearly Excel list: everyone's branch and class of one school year, saved all at once or not at all. Ban điều hành only */
+export async function importSchoolYear(year:number,rows:YearRow[],leave:string[]):Promise<void>{
+  if(!isSupabaseConfigured||!supabase){
+    const d=readDemo()
+    for(const r of rows){
+      let c=r.className?d.classes.find(x=>x.branchId===r.branchId&&x.name===r.className):undefined
+      if(r.className&&!c)d.classes.push(c=d.formerClasses?.find(x=>x.branchId===r.branchId&&x.name===r.className)??{id:crypto.randomUUID(),branchId:r.branchId,name:r.className})
+      let m=r.id?d.members.find(x=>x.id===r.id):undefined
+      if(!m)d.members.push(m={id:crypto.randomUUID(),branchId:r.branchId,fullName:r.fullName,active:true})
+      Object.assign(m,{branchId:r.branchId,classId:c?.id??null,active:true});recordDemoYear(d,m,year)
+    }
+    for(const m of d.members)if(leave.includes(m.id)){m.active=false;recordDemoYear(d,m,year)}
+    writeDemo(d);return
+  }
+  const {error}=await supabase.rpc('import_school_year',{p_year:year,p_rows:rows.map(r=>({id:r.id,full_name:r.fullName,branch_id:r.branchId,class_name:r.className})),p_leave:leave})
+  if(error)throw error
+}
 export async function deactivateClass(id:string):Promise<void>{
-  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.classes=d.classes.filter(x=>x.id!==id);writeDemo(d);return}
+  if(!isSupabaseConfigured||!supabase){const d=readDemo();d.formerClasses=[...(d.formerClasses??[]),...d.classes.filter(x=>x.id===id)];d.classes=d.classes.filter(x=>x.id!==id);writeDemo(d);return}
   const {error}=await supabase.from('classes').update({active:false}).eq('id',id);if(error)throw error
 }
 export function setDemoProfile(profile:Profile){localStorage.setItem(DEMO_PROFILE_KEY,JSON.stringify(profile))}

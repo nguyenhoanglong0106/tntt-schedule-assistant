@@ -4,7 +4,7 @@ import { isNetworkError } from '@/services/attendanceOutbox'
 import { clearEventBranchMarks, saveEventMarks } from '@/services/eventService'
 import type { AttendanceStatus, Branch, ClassGroup, EventMark, Member, OrgEvent } from '@/types'
 import { weekdayLabel } from '@/utils/date'
-import { eventBranchIds, eventRosterMembers, eventScopeLabel } from '@/utils/eventScope'
+import { eventBranchIds, eventRosterMembers, eventScopeLabel, isScoped } from '@/utils/eventScope'
 import { ABSENCE_LIMIT, EVENT_KIND, monthMisses } from '@/utils/eventReport'
 import { STATUS_META } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
@@ -47,31 +47,22 @@ const q=ref('')
 const inBranch=computed(()=>rows.value.filter(r=>!r.helper&&r.branchId===active.value))
 const helpers=computed(()=>rows.value.filter(r=>r.helper))
 const helperBranchPick=ref('')
-const helperPicks=ref<string[]>([])
-const availableHelpers=computed(()=>{
-  const markedIds=new Set(rows.value.map(r=>r.memberId))
-  return props.members.filter(m=>m.active&&!expectedBranchIds.includes(m.branchId)&&!markedIds.has(m.id))
+// Ticking a name adds that helper at once, unticking takes them out; they stay in the list either way
+const helperIds=computed(()=>new Set(helpers.value.map(r=>r.memberId)))
+const possibleHelpers=computed(()=>{
+  const rosterIds=new Set(rows.value.filter(r=>!r.helper).map(r=>r.memberId))
+  return props.members.filter(m=>m.active&&!expectedBranchIds.includes(m.branchId)&&!rosterIds.has(m.id)).sort((a,b)=>a.fullName.localeCompare(b.fullName,'vi'))
 })
-const helperBranches=computed(()=>props.branches.map(branch=>({
-  branch,
-  members:availableHelpers.value.filter(m=>m.branchId===branch.id).sort((a,b)=>a.fullName.localeCompare(b.fullName,'vi')),
-})).filter(group=>group.members.length))
-const helperBranchMembers=computed(()=>{
-  if(!helperBranchPick.value)return []
-  return availableHelpers.value
-    .filter(member=>member.branchId===helperBranchPick.value)
-    .sort((a,b)=>a.fullName.localeCompare(b.fullName,'vi'))
-})
+const helperBranches=computed(()=>props.branches.filter(b=>possibleHelpers.value.some(m=>m.branchId===b.id)))
+const helperBranchMembers=computed(()=>possibleHelpers.value.filter(m=>m.branchId===helperBranchPick.value))
 const removedHelpers=ref<string[]>([])
-function addHelper(memberId:string){
-  const member=availableHelpers.value.find(m=>m.id===memberId)
-  if(!member)return
-  removedHelpers.value=removedHelpers.value.filter(id=>id!==memberId)
-  rows.value.push({memberId,name:member.fullName,branchId:member.branchId,group:'',status:'PRESENT',helper:true})
-}
-function addSelectedHelpers(){
-  for(const memberId of helperPicks.value)addHelper(memberId)
-  helperPicks.value=[]
+function toggleHelper(member:Member){
+  const row=helpers.value.find(r=>r.memberId===member.id)
+  if(row){removeHelper(row);return}
+  removedHelpers.value=removedHelpers.value.filter(id=>id!==member.id)
+  // Ticked again after being taken out: back to the status already saved
+  const saved=own.value.find(m=>m.memberId===member.id)
+  rows.value.push({memberId:member.id,name:member.fullName,branchId:saved?.branchId??member.branchId,group:'',status:saved?.status??'PRESENT',helper:true})
 }
 function removeHelper(r:Row){
   if(own.value.some(m=>m.memberId===r.memberId))removedHelpers.value.push(r.memberId)
@@ -166,22 +157,20 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
   </template>
   <p v-if="q&&!groups.length" class="empty">Không tìm thấy "{{q}}".</p>
 </div>
-<section v-if="event.kind==='WORK'&&event.branchId" class="helpers">
+<section v-if="isScoped(event)" class="helpers">
   <div class="helper-head"><strong>🤝 Người hỗ trợ ngoài phạm vi <span v-if="helpers.length">({{helpers.length}})</span></strong></div>
   <template v-if="canManage">
     <div class="helper-pick">
-      <select v-model="helperBranchPick" aria-label="Chọn ngành của người hỗ trợ" :disabled="busy||!helperBranches.length" @change="helperPicks=[]">
-        <option value="" disabled>{{helperBranches.length?'Chọn ngành…':'Không còn ngành để chọn'}}</option>
-        <option v-for="group in helperBranches" :key="group.branch.id" :value="group.branch.id">{{group.branch.name}}</option>
+      <select v-model="helperBranchPick" aria-label="Chọn ngành của người hỗ trợ" :disabled="busy||!helperBranches.length">
+        <option value="" disabled>{{helperBranches.length?'Chọn ngành…':'Không có ngành để chọn'}}</option>
+        <option v-for="b in helperBranches" :key="b.id" :value="b.id">{{b.name}}</option>
       </select>
       <div v-if="helperBranchPick" class="helper-checkboxes">
         <label v-for="member in helperBranchMembers" :key="member.id">
-          <input v-model="helperPicks" type="checkbox" :value="member.id" :disabled="busy"/>
+          <input type="checkbox" :checked="helperIds.has(member.id)" :disabled="busy" @change="toggleHelper(member)"/>
           <span>{{member.fullName}}</span>
         </label>
-        <p v-if="!helperBranchMembers.length" class="empty">Ngành này đã hết người để chọn.</p>
       </div>
-      <button type="button" :disabled="busy||!helperPicks.length" @click="addSelectedHelpers">＋ Thêm<span v-if="helperPicks.length"> {{helperPicks.length}}</span></button>
     </div>
   </template>
   <p v-if="!helpers.length" class="empty">Chưa có người hỗ trợ từ ngành khác.</p>
@@ -198,40 +187,47 @@ const scopeLabel=eventScopeLabel(props.event,props.branches)
 <div v-if="canManage" class="admin-row"><button :disabled="busy" @click="emit('edit')">✏️ Sửa buổi</button><button class="danger" :disabled="busy" @click="emit('remove')">🗑 Xoá buổi</button></div></div>
 </section></div></Teleport></template>
 <style scoped>
-.sheet{width:100%;max-width:560px;max-height:100%;background:#fff;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden}
-.head{flex:none;padding:10px 10px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.head strong{overflow-wrap:anywhere}.sub{font-size:.78rem;color:#64748b;margin-top:2px;font-weight:700;display:flex;align-items:center;flex-wrap:wrap;gap:4px}.x{border:0;background:#f1f5f9;width:34px;height:34px;border-radius:50%;flex:none}
+.sheet{width:100%;max-width:560px;max-height:100%;background:#fff;border-radius:22px;display:flex;flex-direction:column;overflow:hidden}
+.head{flex:none;padding:12px 14px 8px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.head strong{overflow-wrap:anywhere}.head>div{min-width:0}.sub{font-size:.78rem;color:#64748b;margin-top:4px;font-weight:700;display:flex;align-items:center;flex-wrap:wrap;gap:4px}.x{border:0;background:#f1f5f9;color:#475569;padding:0;width:34px;height:34px;border-radius:50%;flex:none}
 .kind{display:inline-block;background:color-mix(in srgb,var(--c) 12%,white);color:var(--c);border-radius:999px;padding:1px 8px;font-weight:900;font-size:.72rem;margin-right:4px}
-.inline-tabs{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none}.inline-tabs::-webkit-scrollbar{display:none}
+.inline-tabs{max-width:100%;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none}.inline-tabs::-webkit-scrollbar{display:none}
 .inline-tabs button{flex:none;border:1.5px solid color-mix(in srgb,var(--c) 45%,white);background:#fff;border-radius:999px;padding:4px 9px;color:#334155;min-width:44px}
 .inline-tabs button b{font-size:.72rem}.inline-tabs button.on{background:var(--c);border-color:var(--c);color:var(--t)}
 /* Only the middle scrolls; the save button stays pinned to the bottom */
-.body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 10px;display:grid;gap:6px;align-content:start}
-.foot{flex:none;padding:10px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #eef2f7;display:grid;gap:8px}.foot .primary-btn{padding:13px 14px;font-size:.95rem}
+.body{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:8px 14px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
+/* The overlay already keeps the sheet clear of the home indicator */
+.foot{flex:none;padding:10px 14px 12px;border-top:1px solid #eef2f7;display:grid;gap:8px}.foot .primary-btn{padding:13px 14px;font-size:.95rem}
 .notes{margin:0;white-space:pre-wrap;font-size:.84rem;line-height:1.5;color:#334155;background:#f8fafc;border-radius:12px;padding:9px 10px}
 .note{margin:0;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;border-radius:10px;padding:6px 8px;font-size:.72rem;line-height:1.35;font-weight:600}
-.tools{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:.78rem;color:#64748b;font-weight:700}
-.tool-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex:none}
+.tools{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:.78rem;color:#64748b;font-weight:700}
+.tool-actions{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:5px}
 .quick-mark{flex:none;min-height:34px;width:7.25rem;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:999px;padding:5px 6px;font-weight:800;font-size:.76rem}
 .clear-branch{min-height:34px;border:1px solid #fecaca;background:#fff;color:#b91c1c;border-radius:999px;padding:5px 8px;font-weight:800;font-size:.72rem;white-space:nowrap}.clear-branch:disabled{opacity:.6}
 .search{width:100%;min-width:0;border:1px solid #dbe3ee;border-radius:12px;padding:9px 11px;font-size:16px;background:#fff}
-.list{display:grid;gap:5px}.person{border:1px solid #e7edf5;border-radius:12px;padding:7px;display:grid;gap:5px}.person:not(.helper-person){grid-template-columns:minmax(105px,.9fr) minmax(0,1.1fr);align-items:center}.person.blank{border-color:#fcd34d;background:#fffbeb}
-.name{font-weight:600;font-size:.82rem;line-height:1.2}.name small{color:#b45309;font-weight:600}
+.list{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.person{border:1px solid #e7edf5;border-radius:12px;padding:7px;display:grid;gap:5px}.person:not(.helper-person){grid-template-columns:minmax(0,1fr) 316px;align-items:center}.person.blank{border-color:#fcd34d;background:#fffbeb}
+.name{min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:.82rem;line-height:1.2}.name small{color:#b45309;font-weight:600}
 .warn-tag{display:inline-block;margin-left:6px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:999px;padding:1px 7px;font-size:.7rem;font-weight:800;vertical-align:middle}
-.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
-.seg button{border:1px solid #e2e8f0;background:#fff;border-radius:9px;padding:6px 2px;font-size:.72rem;font-weight:800;color:#475569;display:flex;flex-direction:row;justify-content:center;align-items:center;gap:3px;white-space:nowrap}
+.seg{min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.seg button{min-width:0;border:1px solid #e2e8f0;background:#fff;border-radius:9px;padding:6px 2px;font-size:.72rem;font-weight:800;color:#475569;display:flex;flex-direction:row;justify-content:center;align-items:center;gap:3px;white-space:nowrap}
 .seg button.on{background:color-mix(in srgb,var(--c) 14%,white);border-color:var(--c);color:var(--c)}
 .badge{justify-self:start;background:color-mix(in srgb,var(--c) 12%,white);color:var(--c);border-radius:999px;padding:3px 10px;font-size:.78rem;font-weight:800}
-.helpers{border-top:1px dashed #cbd5e1;padding-top:11px;display:grid;gap:8px}.helper-head{color:#334155;font-size:.86rem}.helper-search{display:grid;gap:6px}.helper-search>input{width:100%;border:1px solid #dbe3ee;border-radius:12px;padding:9px 11px;font-size:16px}.helper-results{display:grid;gap:5px}.helper-results button{border:1px solid #dbeafe;background:#eff6ff;border-radius:11px;padding:8px 10px;display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;color:#1e3a8a}.helper-results button b{font-size:.84rem}.helper-results button small{grid-row:2;color:#64748b}.helper-results button span{grid-column:2;grid-row:1/3;align-self:center;font-weight:800;font-size:.76rem}.helper-person{background:#fafafa}.helper-actions{display:flex;align-items:stretch;gap:7px}.helper-actions .seg{flex:1;grid-template-columns:repeat(2,1fr)}.remove-helper{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:10px;padding:5px 9px;font-weight:800;font-size:.74rem}
-.helper-pick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:start;padding:8px;border:1px solid #e2e8f0;border-radius:13px;background:#f8fafc}
+.helpers{border-top:1px dashed #cbd5e1;padding-top:11px;display:grid;gap:8px}.helper-head{color:#334155;font-size:.86rem}.helper-search{display:grid;gap:6px}.helper-search>input{width:100%;border:1px solid #dbe3ee;border-radius:12px;padding:9px 11px;font-size:16px}.helper-results{display:grid;gap:5px}.helper-results button{border:1px solid #dbeafe;background:#eff6ff;border-radius:11px;padding:8px 10px;display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;color:#1e3a8a}.helper-results button b{font-size:.84rem}.helper-results button small{grid-row:2;color:#64748b}.helper-results button span{grid-column:2;grid-row:1/3;align-self:center;font-weight:800;font-size:.76rem}.helper-person{background:#fafafa}.helper-actions{display:flex;align-items:stretch;gap:7px}.helper-actions .seg{flex:1;grid-template-columns:repeat(2,minmax(0,1fr))}.remove-helper{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:10px;padding:5px 9px;font-weight:800;font-size:.74rem}
+.helper-pick{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;align-items:start;padding:8px;border:1px solid #e2e8f0;border-radius:13px;background:#f8fafc}
 .helper-pick select{grid-column:1/-1;width:100%;min-width:0;min-height:40px;border:1px solid #dbe3ee;border-radius:10px;background:#fff;color:#334155;padding:8px 10px;font-size:16px}
 .helper-checkboxes{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;max-height:170px;overflow-y:auto;border:1px solid #dbe3ee;border-radius:10px;padding:5px;background:#fff}
 .helper-checkboxes label{display:flex;align-items:center;gap:7px;min-height:36px;border-radius:8px;padding:5px 7px;font-size:.76rem;font-weight:700;color:#334155;cursor:pointer}
 .helper-checkboxes label:has(input:checked){background:#eff6ff;color:#1d4ed8}
 .helper-checkboxes input{width:17px;height:17px;flex:none;accent-color:#2563eb}
-.helper-pick button{grid-column:1/-1;min-height:38px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:10px;color:#1e40af;padding:0 12px;font-weight:800;font-size:.78rem}
-.helper-pick button:disabled{opacity:.5}
 .group{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-weight:900;font-size:.86rem;color:#334155}.group small{color:#64748b;font-weight:700}
 .empty{margin:0;color:#64748b;font-size:.82rem;text-align:center}
 .err{margin:0;color:#b91c1c;font-weight:700;font-size:.82rem}.warn{margin:0;color:#b45309;font-weight:700;font-size:.76rem}
 .admin-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.admin-row button{border:1px solid #e2e8f0;background:#fff;border-radius:12px;padding:9px;font-weight:800;color:#475569;font-size:.84rem}.admin-row .danger{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
+/* Phones: the name on its own line, then four equal buttons across the full width */
+@media (max-width:540px){
+  .person{padding:9px 10px;gap:8px}.person:not(.helper-person){grid-template-columns:minmax(0,1fr)}
+  .name{font-size:.9rem;line-height:1.3}
+  .seg{gap:6px}.seg button{min-height:38px}
+}
+/* Narrow phones: icon above its label so "Có phép" still fits */
+@media (max-width:385px){.person:not(.helper-person) .seg button{flex-direction:column;gap:1px}}
 </style>

@@ -4,7 +4,7 @@ import type { AppData, EventMark, OrgEvent, Profile, Schedule } from '@/types'
 import { addDays, datesOfWeek, startOfWeek } from '@/utils/date'
 import { computeScores, isRetiredTask, pendingAttendance, timeOf } from '@/utils/kpi'
 import { normalizeVi } from '@/utils/normalize'
-import { eventScopeLabel } from '@/utils/eventScope'
+import { eventScopeLabel, isScoped } from '@/utils/eventScope'
 
 const WEEKDAY = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7']
 const dayHead = (d: string) => `${WEEKDAY[new Date(`${d}T12:00:00Z`).getUTCDay()]} (${d.slice(8, 10)}/${d.slice(5, 7)})`
@@ -35,7 +35,7 @@ function dayLines(d: string, ctx: Ctx, ownOnly: boolean): string[] {
     .filter(s => s.date === d && s.status !== 'CANCELLED' && !isRetiredTask(s.taskCode) && (!ownOnly || s.branchId === profile.branchId))
     .sort((a, b) => (timeOf(a, data) ?? '99:99').localeCompare(timeOf(b, data) ?? '99:99'))
   const lines = list.map((s: Schedule) => `${timeOf(s, data) ?? '--:--'} – ${s.taskIcon} ${s.taskName} – ${branchName(s.branchId)}: ${s.assignees.map(a => a.label).join(', ') || 'cả ngành'}`)
-  for (const e of events.filter(e => e.date === d)) lines.push(`${e.kind === 'MEETING' ? '📁 Họp' : '🛠️ Công tác'}: ${e.title} – ${e.kind === 'WORK' && !e.branchId ? 'cả Đoàn' : eventScopeLabel(e, data.branches)}`)
+  for (const e of events.filter(e => e.date === d)) lines.push(`${e.kind === 'MEETING' ? '📁 Họp' : '🛠️ Công tác'}: ${e.title} – ${e.kind === 'WORK' && !isScoped(e) ? 'cả Đoàn' : eventScopeLabel(e, data.branches)}`)
   return lines
 }
 

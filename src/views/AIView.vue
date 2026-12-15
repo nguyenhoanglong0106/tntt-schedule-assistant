@@ -9,7 +9,7 @@ import { dmw, markPreview, parseAbsentees, quickMarkRows } from '@/services/aiDe
 import { createEvents, eventMarks, listEvents, saveEventMarks } from '@/services/eventService'
 import { normalizeVi } from '@/utils/normalize'
 import { addDays, startOfWeek, weekLabel, todayISO } from '@/utils/date'
-import { eventBranchIds } from '@/utils/eventScope'
+import { eventBranchIds, eventScopeLabel, isScoped } from '@/utils/eventScope'
 const {state,refresh,readOnly}=useApp();const {messages,reset,history}=useAiChat()
 const text=ref('');const busy=ref(false);const pending=ref<PendingAction|null>(null);const listening=ref(false);const copied=ref<number|null>(null);const chat=ref<HTMLElement|null>(null);const input=ref<HTMLTextAreaElement|null>(null)
 // A new chat (only the greeting): the suggestions are laid out under it, from the top, instead of the scrolling row
@@ -64,7 +64,7 @@ const plan=ref<{title:string;date:string;eventId:string|null;branchIds:string[];
 const LOCAL='LOCAL_STEPS'
 const ALL_PRESENT='✅ Đủ, không ai vắng';const ONLY_CREATE='⏭️ Chỉ tạo, chưa điểm danh'
 const scopeIds=(event?:OrgEvent)=>{const p=state.profile,d=state.data;if(!p||!d)return[];const allowed=event?eventBranchIds(event,d.branches):d.branches.map(b=>b.id);return p.role==='SUPER_ADMIN'?allowed:allowed.filter(id=>id===p.branchId)}
-const scopeText=(event?:OrgEvent)=>{const ids=scopeIds(event),d=state.data;if(event?.kind==='WORK'&&event.branchId)return`${d?.branches.find(b=>b.id===event.branchId)?.name??'Ngành phụ trách'} mặc định có mặt`;return state.profile?.role==='SUPER_ADMIN'?'Cả Đoàn mặc định có mặt':'Ngành bạn mặc định có mặt'}
+const scopeText=(event?:OrgEvent)=>{const ids=scopeIds(event),d=state.data;if(event&&isScoped(event))return`${eventScopeLabel(event,d?.branches??[])} mặc định có mặt`;return state.profile?.role==='SUPER_ADMIN'?'Cả Đoàn mặc định có mặt':'Ngành bạn mặc định có mặt'}
 const askAbsent='Nhập tên người vắng, cách nhau bằng dấu phẩy. Ai trễ hoặc có phép thì thêm chữ “trễ” / “có phép” sau tên (vd: An, Bình trễ, Chi có phép).'
 function begin(label:string){pending.value=null;plan.value=null;add({from:'user',text:label})}
 function startCreate(){

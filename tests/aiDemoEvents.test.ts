@@ -65,7 +65,7 @@ describe('AI demo: điểm danh nhanh', () => {
   })
 
   it('only defaults the responsible branch present for a branch-scoped work event', () => {
-    const scoped = [...events, { id: 'e3', kind: 'WORK' as const, title: 'Dọn sân', date: '2026-12-03', notes: null, createdAt: '', branchId: 'au' }]
+    const scoped = [...events, { id: 'e3', kind: 'WORK' as const, title: 'Dọn sân', date: '2026-12-03', notes: null, createdAt: '', branchIds: ['au'] }]
     const r = demoEventAction('Điểm danh công tác dọn sân: cả Đoàn có mặt', { today, profile: boss, branches, members, events: scoped })
     const p = (r as any).action.payload.mark
     expect(p.allBranchIds).toEqual(['au'])

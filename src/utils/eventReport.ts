@@ -1,5 +1,6 @@
 import type { AttendanceStatus, Branch, EventKind, EventMark, OrgEvent } from '@/types'
 import { addDays } from './date'
+import { eventIncludesBranch } from './eventScope'
 import { STATUS_META } from './kpi'
 
 export const EVENT_KIND: Record<EventKind, { label: string; icon: string; color: string }> = {
@@ -10,11 +11,11 @@ export const EVENT_KIND: Record<EventKind, { label: string; icon: string; color:
 /** Came (on time or late) */
 export const attended = (s: AttendanceStatus) => s === 'PRESENT' || s === 'LATE'
 
-/** A helper is marked under their own branch, outside the responsible branch of a scoped work event.
+/** A helper is marked under their own branch, outside the responsible branches of a scoped work event.
  *  Helpers do not belong to this event's attendance percentage or absence totals.
  */
 export const isEventHelperMark = (event: OrgEvent, mark: EventMark) =>
-  event.kind === 'WORK' && !!event.branchId && mark.branchId !== event.branchId
+  !eventIncludesBranch(event, mark.branchId)
 
 export interface Tally { total: number; PRESENT: number; LATE: number; EXCUSED: number; ABSENT: number }
 const empty = (): Tally => ({ total: 0, PRESENT: 0, LATE: 0, EXCUSED: 0, ABSENT: 0 })

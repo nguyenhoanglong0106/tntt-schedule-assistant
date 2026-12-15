@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import AttendanceHeader from '@/components/AttendanceHeader.vue'
 import AttendanceSheet from '@/components/AttendanceSheet.vue'
 import { useApp } from '@/composables/useApp'
 import { outboxIds } from '@/services/attendanceOutbox'
 import type { Schedule } from '@/types'
 import { addDays, todayISO, weekdayLabel } from '@/utils/date'
 import { deleteCheckin } from '@/services/dataService'
+import { allMembers } from '@/utils/schoolYear'
 import { canMark, hasPeople, isRetiredTask, pendingAttendance, pendingCheckins, STATUS_META, timeOf, vnTime } from '@/utils/kpi'
+// embedded: a tab of the hub, which already has the header and the page padding
+withDefaults(defineProps<{embedded?:boolean}>(),{embedded:false})
 const router=useRouter();const {state,refresh,readOnly}=useApp();const today=todayISO()
 // Thư ký ngành cannot mark attendance; it checks members in instead
 onMounted(async()=>{await refresh();if(readOnly.value)router.replace('/checkin')})
@@ -28,7 +32,7 @@ const upcoming=computed(()=>{
     .filter(s=>s.date>=from&&s.date<=to&&s.status!=='CANCELLED'&&!isRetiredTask(s.taskCode)&&hasPeople(s,state.data!)&&canMark(s,state.profile!)&&!pendingIds.has(s.id))
     .sort((a,b)=>a.date.localeCompare(b.date)||(timeOf(a,state.data!)||'').localeCompare(timeOf(b,state.data!)||''))
 })
-const memberName=(id:string)=>state.data?.members.find(m=>m.id===id)?.fullName??'Chưa rõ'
+const memberName=(id:string)=>(state.data?allMembers(state.data):[]).find(m=>m.id===id)?.fullName??'Chưa rõ'
 const removing=ref<string|null>(null);const removeError=ref('')
 async function removeCheckin(id:string,name:string){
   if(!confirm(`Xóa lượt check-in của ${name}? Dùng khi người này check-in nhầm hoặc không đúng sự thật.`))return
@@ -55,8 +59,8 @@ const when=(s:Schedule)=>`${s.date===today?'Hôm nay':weekdayLabel(s.date)+' '+s
 const isMarked=(s:Schedule)=>!!state.data?.attendance.some(a=>a.scheduleId===s.id)
 async function saved(){open.value=null;await refresh()}
 </script>
-<template><div class="page" v-if="state.data&&state.profile&&!readOnly">
-<div class="page-head"><div><div class="eyebrow">LỊCH PHÂN CÔNG</div><h1>📋 Điểm danh phân công</h1></div><div class="head-actions"><button class="kpi-link" @click="router.push('/reports?tab=sieng-nang')"><span>🏆 Siêng năng</span><b>›</b></button><button class="back" @click="router.back()">‹ Quay lại</button></div></div>
+<template><div v-if="state.data&&state.profile&&!readOnly" :class="embedded?'embedded':'page'">
+<AttendanceHeader v-if="!embedded"/>
 <template v-if="toReview.length">
 <h2>🙋 Chờ duyệt check-in <span class="count-badge violet">{{toReview.reduce((n,x)=>n+x.checkins.length,0)}}</span></h2>
 <p class="note">Thành viên tự báo đã tham gia qua tài khoản thư ký, <b>chưa được tính điểm</b>. Bấm <b>Duyệt</b> để mở điểm danh: người đã check-in có nhãn 🙋, sửa nếu cần rồi Lưu. Ai check-in nhầm hoặc sai sự thật thì bấm 🗑 để xóa.</p>
@@ -80,9 +84,7 @@ async function saved(){open.value=null;await refresh()}
 <AttendanceSheet v-if="open" :schedule="open" :data="state.data" @close="open=null" @saved="saved"/>
 </div></template>
 <style scoped>
-.back{border:0;background:#fff;border-radius:12px;padding:7px 9px;font-weight:800;color:#475569;box-shadow:0 4px 14px rgba(15,23,42,.06)}
-.head-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px}
-.kpi-link{display:flex;align-items:center;gap:4px;border:0;background:linear-gradient(135deg,#f59e0b,#ea580c);color:#fff;border-radius:10px;padding:7px 9px;font-size:.76rem;font-weight:900;box-shadow:0 4px 12px rgba(234,88,12,.16);white-space:nowrap}
+.embedded>h2:first-child{margin-top:6px}
 .count-badge{background:#dc2626;color:#fff;border-radius:999px;padding:1px 8px;font-size:.78rem;vertical-align:middle}
 .item{width:100%;text-align:left;border:1px solid #e7edf5;border-left:5px solid var(--c);background:#fff;border-radius:14px;padding:8px 10px;display:grid;gap:3px;color:#0f172a}
 .item.todo{border-color:#fed7aa;border-left-color:var(--c);background:#fffbf5}

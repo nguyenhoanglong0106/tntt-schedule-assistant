@@ -15,7 +15,7 @@ const COMMIT = (process.env.WORKERS_CI_COMMIT_SHA || process.env.CF_PAGES_COMMIT
 const versionFile = (): Plugin => ({
   name: 'app-version-file',
   apply: 'build',
-  generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: BUILD_ID }) }) },
+  generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: BUILD_ID, number: APP_NUMBER }) }) },
 })
 
 export default defineConfig({

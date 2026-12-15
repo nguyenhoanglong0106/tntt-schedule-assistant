@@ -21,25 +21,44 @@ export function isTyping(): boolean {
   return !!el && el.matches('textarea,select,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=range]):not([type=file])')
 }
 
-async function latestVersion(): Promise<string | null> {
+type Latest = { version: string; number?: string }
+async function latestVersion(): Promise<Latest | null> {
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' })
     if (!res.ok) return null
-    return (await res.json()).version ?? null
+    const v = await res.json()
+    return v.version ? v : null
   } catch { return null }
 }
 
+const SEEN_KEY = 'tntt-version-seen'
+/** The version number when this phone runs another one than last time, else '' (also on the very first visit) */
+export function newlyUpdated(current = __APP_NUMBER__): string {
+  try {
+    const before = localStorage.getItem(SEEN_KEY)
+    if (before !== current) localStorage.setItem(SEEN_KEY, current)
+    return before && before !== current ? current : ''
+  } catch { return '' }
+}
+
+const ASK_AGAIN = 60 * 60_000
+
 export function useUpdateChecker() {
   const updateAvailable = ref(false)
+  const latestNumber = ref('')
+  const asking = ref(false)
   const updating = ref(false)
   const updateError = ref('')
+  const updatedTo = ref('')
   let timer: ReturnType<typeof setInterval> | undefined
+  let doneTimer: ReturnType<typeof setTimeout> | undefined
+  let putOffAt = 0
 
   async function checkUpdate(): Promise<boolean> {
     // The dev server has no version.json; only built deploys update themselves
     if (import.meta.env.DEV) return false
     const latest = await latestVersion()
-    if (latest && latest !== __APP_VERSION__) updateAvailable.value = true
+    if (latest && latest.version !== __APP_VERSION__) { updateAvailable.value = true; latestNumber.value = latest.number ?? '' }
     return updateAvailable.value
   }
 
@@ -48,25 +67,27 @@ export function useUpdateChecker() {
     try { await (await navigator.serviceWorker?.getRegistration())?.update() } catch { /* the page reload alone is enough */ }
     if (reloadForNewVersion()) return true
     updating.value = false
-    updateError.value = 'Chưa cập nhật được. Vui lòng đóng hẳn app rồi mở lại.'
+    updateError.value = 'Chưa cập nhật được. Bạn đợi nửa phút rồi bấm Thử lại, hoặc đóng hẳn app rồi mở lại.'
     return false
   }
+  function later() { asking.value = false; updateError.value = ''; putOffAt = Date.now() }
 
-  // Coming back to the app (from the home screen…) is usually a safe moment, so a found update applies
-  // right away instead of waiting for a tap. Not on the login page: people go to Zalo to copy their
-  // password and come back to type it, and a reload then closed the keyboard under their finger.
-  // Not while a field has focus either (picking a saved password also hides the page for a moment).
-  async function onVisible() {
-    if (document.visibilityState !== 'visible') return
-    if (await checkUpdate() && !isTyping() && location.pathname !== '/login') applyUpdate()
+  // Opening the app or coming back to it is when the card asks. Never a reload without a tap: people did not understand
+  // why the app started over, and it closed the keyboard of someone coming back from Zalo with their password.
+  // Not over a field being typed in or an open sheet; the bar at the bottom shows there instead.
+  async function ask() {
+    if (document.visibilityState !== 'visible' || !await checkUpdate()) return
+    if (!isTyping() && !document.querySelector('.sheet-overlay') && Date.now() - putOffAt > ASK_AGAIN) asking.value = true
   }
 
   onMounted(() => {
-    checkUpdate()
-    document.addEventListener('visibilitychange', onVisible)
+    updatedTo.value = newlyUpdated()
+    if (updatedTo.value) doneTimer = setTimeout(() => { updatedTo.value = '' }, 8000)
+    ask()
+    document.addEventListener('visibilitychange', ask)
     timer = setInterval(() => { if (document.visibilityState === 'visible') checkUpdate() }, CHECK_EVERY)
   })
-  onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onVisible); clearInterval(timer) })
+  onBeforeUnmount(() => { document.removeEventListener('visibilitychange', ask); clearInterval(timer); clearTimeout(doneTimer) })
 
-  return { updateAvailable, updating, updateError, checkUpdate, applyUpdate }
+  return { updateAvailable, latestNumber, asking, updating, updateError, updatedTo, applyUpdate, later }
 }
